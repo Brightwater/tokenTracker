@@ -10,6 +10,4 @@ Place one concise doc comment directly above every Rust function, including priv
 
 ## Rust checks
 
-This shared VM has 24 CPUs and about 7 GiB of RAM. Use `bash scripts/run-rust.sh cargo ...` for local Cargo builds and tests. The full check script already uses this runner. It serializes Rust jobs, checks available RAM, and puts the process tree under a kernel memory and swap cap. If a check is still running, wait for that process. If the runner declines a job or the cap stops a build, report it and keep the limits in place.
-
 After changing Rust code, manifests, dependencies, build inputs, or the Rust checks themselves, run `bash scripts/check-rust.sh` from the repository root before handing the work back to the user. Fix failures introduced by the change and rerun the checks. Report the result and identify any check that could not run.

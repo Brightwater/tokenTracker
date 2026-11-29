@@ -68,10 +68,8 @@ For cumulative chat totals, a change from 10,000 to 12,000 adds 2,000 tokens to 
 
 ## Rust development
 
-On the shared Linux VM, build through `bash scripts/run-rust.sh cargo build --manifest-path collector-probe/Cargo.toml`, or run the full check script below. Both use a single build slot, require 3 GiB of available RAM, and cap the job at 1.5 GiB of memory and 128 MiB of swap. The local runner needs a user systemd manager with the cgroup v2 memory controller. Direct Cargo invocations default to one build job and only the runner applies the memory cap.
-
 The aggregator keeps startup in `main.rs` with flat sibling modules for [configuration](aggregator/src/config.rs), [database setup](aggregator/src/database.rs), and [routing](aggregator/src/routes.rs). Integration tests live in [aggregator/tests](aggregator/tests/). Follow [AGENTS.md](AGENTS.md) for readability and review conventions.
 
-The collector follows Tokscale’s default Git branch. Its lockfile records the revision used in a build. To pick up parser updates manually, run `cargo update --manifest-path collector-probe/Cargo.toml -p tokscale-core`, run the Rust checks, and rebuild the collector.
+The collector follows Tokscale’s default Git branch. Its lockfile records the revision used in a build. To pick up parser updates manually, run `cargo update -p tokscale-core`, run the Rust checks, and rebuild the collector.
 
-Run `bash scripts/check-rust.sh` from the repository root. GitHub Actions runs the same checks on pushes and pull requests. The script discovers Cargo projects, checks formatting, runs Clippy and compiler checks across all targets with warnings treated as errors, and runs the tests. Checks enable all Cargo features and use the committed lockfile for each workspace. On Ubuntu the UI build needs `libfontconfig-dev`.
+Run `bash scripts/check-rust.sh` from the repository root to check formatting, Clippy lints across all targets (warnings as errors), and workspace tests using the committed `Cargo.lock`. On Ubuntu the UI build needs `libfontconfig-dev`.

@@ -16,6 +16,6 @@ For the VM's loopback service, forward its port from the laptop with `ssh -N -L 
 
 ## Build
 
-On the development VM, run `bash scripts/run-rust.sh cargo build --locked --manifest-path ui-demo/Cargo.toml` from the repository root. Start `ui-demo/target/debug/token-tracker-demo`. On Ubuntu the UI build uses `libfontconfig-dev`.
+From the repository root, run `cargo build --locked -p token-tracker-demo`. Start `target/debug/token-tracker-demo`. On Ubuntu the UI build uses `libfontconfig-dev`.
 
-For Windows 11 on ARM, use an ARM64 executable. With LLVM, cargo-xwin, and the Rust `aarch64-pc-windows-msvc` target installed, run `bash scripts/run-rust.sh cargo xwin build --locked --manifest-path ui-demo/Cargo.toml --target aarch64-pc-windows-msvc` on the VM. The executable is at `ui-demo/target/aarch64-pc-windows-msvc/debug/token-tracker-demo.exe`.
+For Windows 11 on ARM, use an ARM64 executable. With LLVM, cargo-xwin, and the Rust `aarch64-pc-windows-msvc` target installed, run `cargo xwin build --locked -p token-tracker-demo --target aarch64-pc-windows-msvc`. The executable is at `target/aarch64-pc-windows-msvc/debug/token-tracker-demo.exe`.
