@@ -23,7 +23,7 @@ pub async fn connect(path: &Path) -> Result<SqlitePool, sqlx::Error> {
         .await?;
     match version {
         0 => {
-            sqlx::raw_sql(include_str!("../schema.sql"))
+            sqlx::raw_sql(include_str!("../sql/schema.sql"))
                 .execute(&mut *migration)
                 .await?;
         }

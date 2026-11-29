@@ -18,10 +18,10 @@ pub fn load() -> Result<Config, Box<dyn Error>> {
             .parse()
             .map_err(|error| format!("Invalid TOKEN_TRACKER_LISTEN: {error}"))?,
         Err(env::VarError::NotPresent) => {
-            let address = setting("TOKEN_TRACKER_BIND_ADDRESS", "0.0.0.0")?
+            let address = required_setting("TOKEN_TRACKER_BIND_ADDRESS")?
                 .parse()
                 .map_err(|error| format!("Invalid TOKEN_TRACKER_BIND_ADDRESS: {error}"))?;
-            let port = setting("TOKEN_TRACKER_PORT", "8787")?
+            let port = required_setting("TOKEN_TRACKER_PORT")?
                 .parse()
                 .map_err(|error| format!("Invalid TOKEN_TRACKER_PORT: {error}"))?;
             SocketAddr::new(address, port)
@@ -29,10 +29,7 @@ pub fn load() -> Result<Config, Box<dyn Error>> {
         Err(error) => return Err(error.into()),
     };
 
-    let database_path = setting("TOKEN_TRACKER_DATABASE_PATH", "token-tracker.sqlite3")?;
-    if database_path.is_empty() {
-        return Err("TOKEN_TRACKER_DATABASE_PATH must contain a file path".into());
-    }
+    let database_path = required_setting("TOKEN_TRACKER_DATABASE_PATH")?;
 
     Ok(Config {
         listen_address,
@@ -40,10 +37,15 @@ pub fn load() -> Result<Config, Box<dyn Error>> {
     })
 }
 
-/// Returns a setting's value or its default when absent.
-fn setting(name: &str, default: &str) -> Result<String, env::VarError> {
+/// Returns a required non-empty setting from the environment.
+fn required_setting(name: &str) -> Result<String, Box<dyn Error>> {
     match env::var(name) {
-        Err(env::VarError::NotPresent) => Ok(default.to_owned()),
-        result => result,
+        Ok(value) if !value.is_empty() => Ok(value),
+        Ok(_) => Err(format!("{name} must not be empty").into()),
+        Err(env::VarError::NotPresent) => Err(format!(
+            "Missing {name}; copy .env.example to .env or set it in the environment"
+        )
+        .into()),
+        Err(error) => Err(error.into()),
     }
 }

@@ -49,7 +49,7 @@ erDiagram
     }
 ```
 
-Fields marked `PK` together form a table’s primary key. The diagram shows selected columns. The service installs the [SQL schema](schema.sql) on first start.
+Fields marked `PK` together form a table’s primary key. The diagram shows selected columns. The service installs the [SQL schema](sql/schema.sql) on first start.
 
 For a backfill, the source timestamp places an event on the historical graph and the observation timestamp records when the collector saw it. Daily summaries supply a calendar date. A cumulative reading with no source time establishes a baseline at observation time.
 

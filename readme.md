@@ -22,9 +22,9 @@ I want to see which coding chats use the most tokens and how much of my subscrip
 
 ## Run the aggregator
 
-From the repository root, run `cd aggregator` and then `cargo run --locked`. In another terminal on the same machine, run `curl http://127.0.0.1:8787/health`. On Linux, Ctrl+C or SIGTERM starts a graceful shutdown.
+From the repository root, run `cd aggregator`, copy [.env.example](aggregator/.env.example) to `.env` (`cp .env.example .env`), and run `cargo run --locked`. In another terminal on the same machine, run `curl http://127.0.0.1:8787/health`. On Linux, Ctrl+C or SIGTERM starts a graceful shutdown.
 
-The service reads [.env](aggregator/.env) from its working directory. It defaults to `TOKEN_TRACKER_BIND_ADDRESS=0.0.0.0`, `TOKEN_TRACKER_PORT=8787`, and `TOKEN_TRACKER_DATABASE_PATH=token-tracker.sqlite3`. A relative database path resolves from that same directory. Exported settings override their matching file entries. The combined `TOKEN_TRACKER_LISTEN` address, when set, takes precedence over the separate address and port.
+The service reads `.env` from its working directory and requires `TOKEN_TRACKER_BIND_ADDRESS`, `TOKEN_TRACKER_PORT` (or combined `TOKEN_TRACKER_LISTEN`), and `TOKEN_TRACKER_DATABASE_PATH`. A relative database path resolves from that same directory. Exported environment variables override their matching file entries.
 
 HTTP handlers await a shared SQLx pool. Each ingestion batch acquires a SQLite write transaction before reading its checkpoint. Other writers wait and WAL readers can continue. The API currently accepts unauthenticated writes. Use a trusted network or bind to loopback and forward the port over SSH.
 

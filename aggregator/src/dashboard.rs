@@ -98,7 +98,7 @@ async fn snapshot(db: &mut SqliteConnection) -> Result<Dashboard, sqlx::Error> {
     .fetch_all(&mut *db)
     .await?;
 
-    let activity = sqlx::query(include_str!("chat-activity.sql"))
+    let activity = sqlx::query(include_str!("../sql/chat-activity.sql"))
         .map(|row: SqliteRow| ChatActivity {
             chat: chat_id(&row),
             model: row.get("model"),
@@ -166,7 +166,7 @@ async fn snapshot(db: &mut SqliteConnection) -> Result<Dashboard, sqlx::Error> {
     .fetch_all(&mut *db)
     .await?;
 
-    let candidates = sqlx::query(include_str!("quota-estimates.sql"))
+    let candidates = sqlx::query(include_str!("../sql/quota-estimates.sql"))
         .fetch_all(&mut *db)
         .await?;
     let estimates = estimate_quota(&candidates);
