@@ -1,0 +1,183 @@
+import { ScrollView } from "std-widgets.slint";
+import { Palette, Label, Small, Kicker, Panel, Action, Rule } from "theme.slint";
+
+export struct Entry {
+    title: string,
+    subtitle: string,
+    client: string,
+    tokens: string,
+    cost: string,
+    share: float,
+}
+
+export component ChatTable inherits Panel {
+    in property <[Entry]> entries;
+    in property <bool> detail;
+    in property <bool> quota-mode;
+    in property <int> ranking;
+    callback rank(int);
+    callback select-entry(int);
+
+    VerticalLayout {
+        padding-top: 12px;
+        padding-bottom: 9px;
+        spacing: 6px;
+
+        HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 18px;
+            spacing: 4px;
+
+            Label {
+                text: root.detail ? "Model breakdown"
+                    : root.quota-mode ? "Chat activity · all accounts"
+                    : "Chat activity";
+                font-size: 18px;
+                font-weight: 650;
+                horizontal-stretch: 1;
+            }
+
+            if !root.detail : Action {
+                caption: "All time";
+                active: root.ranking == 0;
+                chosen => {
+                    root.rank(0);
+                }
+            }
+
+            if !root.detail : Action {
+                caption: "24H";
+                active: root.ranking == 1;
+                chosen => {
+                    root.rank(1);
+                }
+            }
+
+            if !root.detail : Action {
+                caption: "7D";
+                active: root.ranking == 2;
+                chosen => {
+                    root.rank(2);
+                }
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 29px;
+            spacing: 15px;
+
+            Kicker {
+                text: root.detail ? "MODEL" : "CONVERSATION";
+                horizontal-stretch: 1;
+            }
+
+            Kicker {
+                width: 115px;
+                text: root.detail ? "PROVIDER" : "CLIENT";
+            }
+
+            Kicker {
+                width: 105px;
+                text: root.ranking == 0 || root.detail ? "TOKENS" : "TOKEN GROWTH";
+                horizontal-alignment: right;
+            }
+
+            Kicker {
+                width: 90px;
+                text: "LIFETIME USD";
+                horizontal-alignment: right;
+            }
+        }
+
+        Rule {}
+
+        ScrollView {
+            content-width: self.visible-width;
+
+            VerticalLayout {
+                alignment: start;
+
+                for row[i] in root.entries : Rectangle {
+                    height: 48px;
+                    background: !root.detail && row-hit.has-hover ? #27302c : transparent;
+
+                    HorizontalLayout {
+                        padding-left: 18px;
+                        padding-right: 18px;
+                        spacing: 15px;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+
+                            Label {
+                                text: row.title;
+                                font-weight: 600;
+                            }
+
+                            Small {
+                                text: row.subtitle;
+                                font-size: 11px;
+                            }
+                        }
+
+                        Small {
+                            width: 115px;
+                            text: row.client;
+                            color: Palette.blue;
+                        }
+
+                        VerticalLayout {
+                            width: 105px;
+                            alignment: center;
+                            spacing: 4px;
+
+                            Label {
+                                text: row.tokens;
+                                horizontal-alignment: right;
+                            }
+
+                            Rectangle {
+                                height: 2px;
+                                background: Palette.line;
+
+                                Rectangle {
+                                    x: parent.width - self.width;
+                                    width: parent.width * row.share;
+                                    background: Palette.mint;
+                                }
+                            }
+                        }
+
+                        Label {
+                            width: 90px;
+                            text: row.cost;
+                            horizontal-alignment: right;
+                        }
+                    }
+
+                    Rectangle {
+                        y: parent.height - 1px;
+                        height: 1px;
+                        background: #292e2e;
+                    }
+
+                    row-hit := TouchArea {
+                        enabled: !root.detail;
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.select-entry(i);
+                        }
+                    }
+                }
+
+                if root.entries.length == 0 : Small {
+                    height: 55px;
+                    text: "No usage recorded for this selection";
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+}

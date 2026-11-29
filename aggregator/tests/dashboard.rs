@@ -1,0 +1,218 @@
+use axum::{
+    body::to_bytes,
+    extract::State,
+    http::{HeaderMap, StatusCode, header},
+};
+use token_tracker_aggregator::{dashboard, database};
+use token_tracker_protocol::dashboard::Dashboard;
+
+/// Checks that concurrent chats split a measured increase by interval cost and missing prices leave it unassigned.
+#[tokio::test]
+async fn apportions_overlapping_quota_by_cost_growth() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = database::connect(&temp.path().join("quota.db"))
+        .await
+        .unwrap();
+    sqlx::raw_sql("INSERT INTO collectors VALUES ('vm',NULL,12);
+        INSERT INTO accounts VALUES (1,'Demo','test');
+        WITH samples(seq,seconds,pct) AS (VALUES (1,-60,40),(7,-30,50),(12,0,55))
+        INSERT INTO quota_readings(collector_id,sequence_number,observed_at_ms,provider,account_id,window_name,resets_at_ms,used_percent)
+        SELECT 'vm',seq,(unixepoch()+seconds)*1000,'Demo',1,'5h',(unixepoch()+3600)*1000,pct FROM samples;
+        WITH readings(seq,seconds,chat,model,n,cost) AS (VALUES
+            (2,-65,'a','x',100,50),(3,-65,'a','y',10,1),(4,-65,'b','x',200,90),
+            (5,-50,'a','x',101,51),(6,-48,'a','y',16,3),(8,-40,'b','x',205,91),
+            (9,-20,'a','x',110,NULL),(10,-15,'b','x',206,92))
+        INSERT INTO chat_usage_readings(collector_id,sequence_number,observed_at_ms,client,session_id,model,
+            input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,message_count,estimated_cost_usd)
+        SELECT 'vm',seq,(unixepoch()+seconds)*1000,'demo',chat,model,n,0,0,0,0,1,cost FROM readings;")
+        .execute(&db).await.unwrap();
+    let response = dashboard::get(State(db), HeaderMap::new()).await.unwrap();
+    let bytes = to_bytes(response.into_body(), 100_000).await.unwrap();
+    let data: Dashboard = serde_json::from_slice(&bytes).unwrap();
+    for (id, expected) in [(Some("a"), 7.5), (Some("b"), 2.5), (None, 5.0)] {
+        let actual: f64 = data
+            .estimates
+            .iter()
+            .filter(|e| e.chat.as_ref().and_then(|c| c.session.as_deref()) == id)
+            .map(|e| e.points)
+            .sum();
+        assert!((actual - expected).abs() < 1e-9);
+    }
+}
+
+/// Verifies latest-model totals, baseline exclusion, collector isolation, and conditional polling.
+#[tokio::test]
+async fn overview_counts_latest_totals_and_only_observed_growth() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = database::connect(&temp.path().join("dashboard.db"))
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO collectors VALUES ('vm',NULL,3),('laptop',NULL,1);
+        INSERT INTO chat_usage_readings
+          (collector_id,sequence_number,observed_at_ms,client,session_id,model,input_tokens,
+           output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,message_count)
+        VALUES ('vm',1,unixepoch()*1000,'client','chat','first',20,0,0,0,0,1),
+               ('vm',2,unixepoch()*1000,'client','chat','first',35,0,0,0,0,2),
+               ('vm',3,unixepoch()*1000,'client','chat','second',70,0,0,0,0,1),
+               ('laptop',1,unixepoch()*1000,'client','chat','first',80,0,0,0,0,1);",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let response = dashboard::get(State(db.clone()), HeaderMap::new())
+        .await
+        .unwrap();
+    let mut next = HeaderMap::new();
+    next.insert(
+        header::IF_NONE_MATCH,
+        response.headers()[header::ETAG].clone(),
+    );
+    let bytes = to_bytes(response.into_body(), 100_000).await.unwrap();
+    let snapshot: Dashboard = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(snapshot.chats.len(), 3);
+    assert_eq!(
+        snapshot.chats.iter().map(|r| r.tokens.input).sum::<i64>(),
+        185
+    );
+    assert_eq!(snapshot.activity.len(), 1);
+    assert_eq!(snapshot.activity[0].tokens.input, 15);
+    assert_eq!(
+        dashboard::get(State(db), next).await.unwrap().status(),
+        StatusCode::NOT_MODIFIED
+    );
+}
+
+/// Checks that idle gaps beyond 10 minutes and minor reset-time jitter still attribute quota increases.
+#[tokio::test]
+async fn attributes_increase_after_idle_gap_and_reset_jitter() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = database::connect(&temp.path().join("idle.db"))
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO collectors VALUES ('vm', NULL, 4);
+        INSERT INTO accounts VALUES (1, 'Codex', 'account-1');
+        INSERT INTO quota_readings
+            (collector_id, sequence_number, observed_at_ms, provider, account_id, window_name, resets_at_ms, used_percent)
+        VALUES
+            ('vm', 1, (unixepoch() - 1800) * 1000, 'Codex', 1, '5h', (unixepoch() + 3600) * 1000, 10.0),
+            ('vm', 4, unixepoch() * 1000, 'Codex', 1, '5h', (unixepoch() + 3602) * 1000, 15.0);
+        INSERT INTO chat_usage_readings
+            (collector_id, sequence_number, observed_at_ms, client, session_id, model, model_provider,
+             input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, message_count, estimated_cost_usd)
+        VALUES
+            ('vm', 2, (unixepoch() - 1810) * 1000, 'codex', 'idle-chat', 'gpt-6-astra', 'openai', 100, 0, 0, 0, 0, 1, 1.0),
+            ('vm', 3, (unixepoch() - 5) * 1000, 'codex', 'idle-chat', 'gpt-6-astra', 'openai', 200, 0, 0, 0, 0, 2, 2.0);",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let response = dashboard::get(State(db), HeaderMap::new()).await.unwrap();
+    let bytes = to_bytes(response.into_body(), 100_000).await.unwrap();
+    let data: Dashboard = serde_json::from_slice(&bytes).unwrap();
+    let points: f64 = data
+        .estimates
+        .iter()
+        .filter(|e| e.chat.as_ref().and_then(|c| c.session.as_deref()) == Some("idle-chat"))
+        .map(|e| e.points)
+        .sum();
+    assert!((points - 5.0).abs() < 1e-9);
+}
+
+/// Checks Antigravity model-group attribution, fresh-window starts, and isolation from other clients.
+#[tokio::test]
+async fn maps_antigravity_models_to_separate_quota_groups() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = database::connect(&temp.path().join("antigravity.db"))
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO collectors VALUES ('vm', NULL, 20);
+        INSERT INTO accounts VALUES
+            (1, 'Antigravity', 'gemini-models'),
+            (2, 'Antigravity', 'claude-and-gpt-models'),
+            (3, 'Anthropic', 'claude-pro');
+
+        -- Gemini group grows 10 -> 14 within an active window; Claude/GPT group starts from 0 (NULL reset) -> 6.
+        -- Separate Anthropic account also grows 20 -> 25 to verify antigravity-cli Claude rows do not contaminate it.
+        INSERT INTO quota_readings
+            (collector_id, sequence_number, observed_at_ms, provider, account_id, window_name, resets_at_ms, used_percent)
+        VALUES
+            ('vm', 1, (unixepoch() - 60) * 1000, 'Antigravity', 1, '5h', (unixepoch() + 3600) * 1000, 10.0),
+            ('vm', 2, (unixepoch() - 60) * 1000, 'Antigravity', 2, '5h', NULL, 0.0),
+            ('vm', 3, (unixepoch() - 60) * 1000, 'Anthropic', 3, '5h', (unixepoch() + 3600) * 1000, 20.0),
+            ('vm', 10, (unixepoch() - 30) * 1000, 'Antigravity', 1, '5h', (unixepoch() + 3600) * 1000, 14.0),
+            ('vm', 11, (unixepoch() - 30) * 1000, 'Antigravity', 2, '5h', (unixepoch() + 3600) * 1000, 6.0),
+            ('vm', 12, (unixepoch() - 30) * 1000, 'Anthropic', 3, '5h', (unixepoch() + 3600) * 1000, 25.0),
+            -- Second interval with an unmapped Antigravity model must stay unassigned.
+            ('vm', 15, unixepoch() * 1000, 'Antigravity', 1, '5h', (unixepoch() + 3600) * 1000, 17.0);
+
+        INSERT INTO chat_usage_readings
+            (collector_id, sequence_number, observed_at_ms, client, session_id, model, model_provider,
+             input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, message_count, estimated_cost_usd)
+        VALUES
+            -- Baselines before -60s
+            ('vm', 4, (unixepoch() - 65) * 1000, 'antigravity-cli', 'mixed', 'gemini-4-neon', 'google', 100, 0, 0, 0, 0, 1, 1.0),
+            ('vm', 5, (unixepoch() - 65) * 1000, 'antigravity-cli', 'mixed', 'claude-opus-4-6', 'anthropic', 100, 0, 0, 0, 0, 1, 2.0),
+            ('vm', 6, (unixepoch() - 65) * 1000, 'antigravity-cli', 'gpt-chat', 'gpt-oss-120b-medium', 'openai', 100, 0, 0, 0, 0, 1, 1.0),
+            ('vm', 7, (unixepoch() - 65) * 1000, 'gemini', 'standalone-gemini', 'gemini-3.1-pro', 'google', 100, 0, 0, 0, 0, 1, 10.0),
+            ('vm', 8, (unixepoch() - 65) * 1000, 'claude', 'claude-code', 'claude-opus-4-6', 'anthropic', 100, 0, 0, 0, 0, 1, 1.0),
+            ('vm', 9, (unixepoch() - 65) * 1000, 'antigravity-cli', 'mystery', 'unknown', 'antigravity', 100, 0, 0, 0, 0, 1, 1.0),
+
+            -- Growth in [-60s, -30s]:
+            -- - 'mixed' grows on Gemini (+$3) and Claude (+$4)
+            -- - 'gpt-chat' grows on GPT (+$2), sharing Claude/GPT group with 'mixed' in 2:1 ratio (4.0 pp vs 2.0 pp)
+            -- - 'standalone-gemini' grows on Gemini CLI (+$10), must not affect Antigravity Gemini group
+            -- - 'claude-code' grows on Anthropic (+$5), must get all 5.0 pp of Anthropic without 'mixed' interfering
+            ('vm', 13, (unixepoch() - 45) * 1000, 'antigravity-cli', 'mixed', 'gemini-4-neon', 'google', 200, 0, 0, 0, 0, 2, 4.0),
+            ('vm', 14, (unixepoch() - 44) * 1000, 'antigravity-cli', 'mixed', 'claude-opus-4-6', 'anthropic', 200, 0, 0, 0, 0, 2, 6.0),
+            ('vm', 16, (unixepoch() - 43) * 1000, 'antigravity-cli', 'gpt-chat', 'gpt-oss-120b-medium', 'openai', 200, 0, 0, 0, 0, 2, 3.0),
+            ('vm', 17, (unixepoch() - 42) * 1000, 'gemini', 'standalone-gemini', 'gemini-3.1-pro', 'google', 200, 0, 0, 0, 0, 2, 20.0),
+            ('vm', 18, (unixepoch() - 41) * 1000, 'claude', 'claude-code', 'claude-opus-4-6', 'anthropic', 200, 0, 0, 0, 0, 2, 6.0),
+
+            -- Growth in [-30s, 0s]: both 'mixed' (Gemini) and 'mystery' (unmapped Antigravity model) grow -> must be unassigned.
+            ('vm', 19, (unixepoch() - 10) * 1000, 'antigravity-cli', 'mixed', 'gemini-4-neon', 'google', 250, 0, 0, 0, 0, 3, 5.0),
+            ('vm', 20, (unixepoch() - 9) * 1000, 'antigravity-cli', 'mystery', 'unknown', 'antigravity', 150, 0, 0, 0, 0, 2, 2.0);",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let response = dashboard::get(State(db), HeaderMap::new()).await.unwrap();
+    let bytes = to_bytes(response.into_body(), 100_000).await.unwrap();
+    let data: Dashboard = serde_json::from_slice(&bytes).unwrap();
+
+    // Quota cards and estimates must use the same readable Antigravity group names.
+    assert!(
+        data.quota
+            .iter()
+            .any(|q| q.provider == "Antigravity" && q.account == "Gemini Models")
+    );
+    assert!(
+        data.quota
+            .iter()
+            .any(|q| q.provider == "Antigravity" && q.account == "Claude and GPT models")
+    );
+
+    let sum_points = |provider: &str, account: &str, session: Option<&str>| -> f64 {
+        data.estimates
+            .iter()
+            .filter(|e| {
+                e.provider == provider
+                    && e.account == account
+                    && e.chat.as_ref().and_then(|c| c.session.as_deref()) == session
+            })
+            .map(|e| e.points)
+            .sum()
+    };
+
+    assert!((sum_points("Antigravity", "Gemini Models", Some("mixed")) - 4.0).abs() < 1e-9);
+    assert!((sum_points("Antigravity", "Gemini Models", None) - 3.0).abs() < 1e-9);
+    assert!((sum_points("Antigravity", "Claude and GPT models", Some("mixed")) - 4.0).abs() < 1e-9);
+    assert!(
+        (sum_points("Antigravity", "Claude and GPT models", Some("gpt-chat")) - 2.0).abs() < 1e-9
+    );
+    assert!((sum_points("Anthropic", "Account 3", Some("claude-code")) - 5.0).abs() < 1e-9);
+}

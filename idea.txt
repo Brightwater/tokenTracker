@@ -1,0 +1,298 @@
+# Project: Self-Hosted AI Agent Monitor
+
+## Overview
+
+I want to build a lightweight, self-hosted AI coding agent monitoring platform inspired by Token Monitor and ThatPet. It will combine token analytics, subscription utilization, live agent monitoring, and remote development telemetry into a native cross-platform desktop application.
+
+The primary differentiators are centralized self-hosted persistence, monitoring across multiple development machines, and an extremely lightweight native UI without Electron or an embedded browser.
+
+## My Environment
+
+- Primary desktop: CachyOS, x86-64, Wayland, NVIDIA GPU.
+- Laptop: Windows ARM64.
+- Development VM: Lubuntu with a desktop environment, likely X11.
+- Homelab with Proxmox, Docker, Caddy, and VPN infrastructure.
+- I frequently develop over SSH from both my laptop and desktop, but also occasionally develop locally on my desktop.
+- My primary AI coding tools are Codex CLI, GitHub Copilot CLI, and potentially Antigravity CLI.
+- I'm a senior software engineer primarily experienced with Java and Go, with some previous C++ experience and limited Rust experience.
+- I intend to have Astra implement most of the project while I oversee architecture, code cleanliness, logic, maintainability, and testing.
+
+## Architecture
+
+The project will consist of three independently deployable components within a single monorepo.
+
+### 1. Agent
+
+A lightweight headless background service installed on every machine that runs AI coding agents.
+
+Responsibilities:
+- Reuse Tokscale's existing Rust libraries for provider-specific token collection and parsing.
+- Discover supported AI coding tools.
+- Collect historical and incremental token usage.
+- Collect subscription quota and credit information where supported.
+- Monitor live agent lifecycle events through CLI hooks or other supported mechanisms.
+- Identify active sessions, projects, models, and reasoning effort.
+- Push telemetry to the centralized aggregator.
+- Buffer unsent telemetry during network outages.
+- Automatically reconnect and backfill missing data.
+- Provide host identification and heartbeat information.
+- Operate independently of the desktop UI.
+
+### 2. Aggregator
+
+A self-hosted Docker service that serves as the central source of truth.
+
+Responsibilities:
+- Receive telemetry from multiple agents.
+- Store historical usage, sessions, projects, hosts, subscription accounts, and quota snapshots.
+- Aggregate token usage across machines.
+- Prevent duplicate ingestion through idempotency.
+- Track subscription quotas per provider account rather than per host.
+- Expose REST APIs for historical data and analytics.
+- Stream live updates through Server-Sent Events (SSE).
+- Authenticate agents and desktop applications.
+- Persist data through a Docker volume.
+
+The aggregator should remain relatively simple. This is initially a single-user application, so there is no need for distributed databases, message brokers, Redis, Kubernetes, or complex infrastructure.
+
+### 3. Desktop UI
+
+A lightweight native desktop application inspired by Token Monitor's appearance and functionality.
+
+Responsibilities:
+- Display centralized token usage and analytics.
+- Display subscription utilization and remaining quotas.
+- Monitor active coding sessions across local and remote machines.
+- Provide desktop notifications when agents finish or require attention.
+- Support system tray integration.
+- Display historical charts and session breakdowns.
+- Synchronize automatically through the aggregator.
+- Run independently of the local collection agent.
+
+The same UI codebase should support Linux X11, native Linux Wayland, Windows ARM64, and ideally Windows x86-64.
+
+## Desired Functionality
+
+### Token Analytics
+- Input tokens.
+- Output tokens.
+- Cached input tokens.
+- Cache write tokens.
+- Reasoning tokens.
+- Cache hit rates.
+- Estimated API-equivalent costs.
+- Token generation speed where available.
+- Usage breakdowns by provider, model, reasoning effort, project, host, and session.
+- Daily, weekly, monthly, and custom date ranges.
+- Historical charts and activity heatmaps.
+
+### Subscription Monitoring
+- Current subscription quota consumption.
+- Five-hour, daily, weekly, and monthly usage windows where supported.
+- Reset countdowns.
+- Remaining subscription credits.
+- Historical quota snapshots.
+- Subscription costs and renewal dates.
+- Estimated API-equivalent usage value relative to subscription cost.
+- Quota burn rates and exhaustion forecasts.
+- Percentage of available quota that expires unused.
+- Notifications when approaching quota or paid credit thresholds.
+
+API-equivalent value should not be presented as actual monetary savings.
+
+### Live Agent Monitoring
+- Active coding sessions across all registered machines.
+- Current provider, model, reasoning effort, and project.
+- Session duration and token consumption.
+- Agent status: working, idle, completed, awaiting input, awaiting approval, disconnected, or unknown.
+- Desktop notifications when an agent completes or requires attention.
+- Ability to monitor remote SSH development sessions regardless of which machine initiated them.
+
+Agent lifecycle information will require provider-specific integrations separate from token collection.
+
+### Advanced Analytics
+- Compare token and quota consumption between reasoning effort levels.
+- Compare model usage efficiency.
+- Analyze subscription utilization over time.
+- Estimate how much quota a development task might consume.
+- Compare subscription value based on actual personal usage.
+
+Advanced analytics can be deferred until the core functionality is complete.
+
+## Provider Support
+
+Initial priorities:
+- OpenAI Codex CLI.
+- GitHub Copilot CLI.
+- Claude Code.
+- Gemini CLI.
+- Antigravity CLI and IDE.
+
+Tokscale already provides extensive provider integrations, and I want to reuse those rather than independently maintain dozens of parsers.
+
+Tokscale repository:
+https://github.com/junhoyeo/tokscale
+
+Token Monitor repository:
+https://github.com/Javis603/token-monitor
+
+Investigate Tokscale's actual library interfaces, licensing, quota collection capabilities, incremental ingestion support, and platform compatibility before committing to an integration architecture.
+
+Do not assume every provider exposes subscription quotas, reasoning effort, or live session status. Unsupported metrics should be explicitly represented as unavailable rather than fabricated.
+
+## Tentative Technology Stack
+
+- Language: Rust across all three components.
+- Desktop UI: Slint.
+- Token collection: Tokscale libraries.
+- Aggregator HTTP framework: Axum.
+- Async runtime: Tokio.
+- Database: SQLite with WAL.
+- Serialization: Serde.
+- HTTP client: reqwest.
+- Filesystem monitoring: notify.
+- Communication: REST and SSE.
+- Configuration: TOML.
+- Deployment: Docker Compose.
+- Build system: Cargo workspace.
+- Windows cross-compilation: cargo-xwin.
+
+Rust was selected over Go primarily because of direct Tokscale integration, lightweight native GUI options, and the ability to share types and libraries between all three components.
+
+Slint is currently the leading UI candidate, but I am also considering GPUI, Qt Quick, and Go-based alternatives such as Tela. Slint appears particularly promising because of its declarative CSS-like UI language, reactive bindings, software rendering, native Wayland support, and Windows ARM64 compatibility.
+
+I want to be able to manually modify UI styling and layouts without deeply understanding the backend implementation.
+
+## Performance Requirements
+
+Memory efficiency is a major project motivation.
+
+Target memory usage:
+- Agent: 10–25 MB.
+- Aggregator: 20–50 MB.
+- Desktop UI: 30–60 MB.
+- Combined desktop UI and local agent: under 100 MB.
+
+These are initial engineering targets, not established benchmarks.
+
+Additional requirements:
+- Near-zero idle CPU usage.
+- No embedded browser or JavaScript runtime.
+- Event-driven monitoring and rendering where practical.
+- Incremental log processing.
+- Bounded memory consumption.
+- Database-side aggregation instead of retaining entire histories in memory.
+- Efficient batched telemetry ingestion.
+- Avoid unnecessary GPU initialization and resource consumption.
+
+Benchmark an actual release-build UI prototype before committing to a framework. Measure memory consistently, including shared memory and subprocesses where relevant.
+
+## Proposed Project Layout
+
+```text
+agent-monitor/
+├── Cargo.toml
+├── crates/
+│   ├── protocol/
+│   ├── agent/
+│   ├── aggregator/
+│   ├── api-client/
+│   └── desktop/
+│       ├── src/
+│       └── ui/
+├── deploy/
+│   ├── Dockerfile
+│   └── compose.yaml
+├── docs/
+└── tests/
+```
+
+This layout is provisional. Favor meaningful dependency boundaries over creating unnecessary crates or abstractions.
+
+The agent should not depend on UI libraries. The desktop should not depend on Tokscale or provider-specific collectors. Shared protocol types should remain independent of persistence and rendering implementations.
+
+## Security and Reliability
+
+- Self-hosted, private, and single-user initially.
+- No cloud dependency.
+- Never transmit prompts, generated code, conversation transcripts, or provider credentials to the aggregator.
+- Separate agent ingestion credentials from desktop read credentials.
+- Use HTTPS or trusted private networking.
+- Idempotent event ingestion.
+- Durable buffering during network failures.
+- Correct handling of restarted agents and resumed sessions.
+- Explicit session and account identity.
+- Avoid double-counting cached tokens, resumed sessions, and shared subscription quotas.
+- Clearly distinguish stale, unavailable, and current telemetry.
+- No collection of employer-related telemetry without authorization.
+
+## Code Quality Expectations
+
+- Clean, idiomatic, maintainable Rust.
+- Clear separation of concerns.
+- Well-defined dependency boundaries.
+- Minimal unnecessary abstractions and dependencies.
+- Avoid excessive cloning or shared mutable state.
+- Proper error propagation and classification.
+- Avoid blocking asynchronous execution unnecessarily.
+- Comprehensive unit and integration tests.
+- Test restart recovery, duplicate events, network outages, malformed logs, session resumption, and quota resets.
+- Automated formatting, Clippy, dependency auditing, and test execution.
+- Document important architectural decisions and nontrivial Rust-specific implementation choices.
+
+## Development Workflow
+
+I will initially develop the project through SSH on my Lubuntu VM while traveling.
+
+All three components can initially run on the same VM, communicating over localhost. This allows me to test the distributed architecture without deploying to multiple machines immediately.
+
+I can test the native Linux application using the VM's desktop environment and periodically cross-compile Windows ARM64 binaries using cargo-xwin, then transfer them to my laptop.
+
+Eventually:
+- The aggregator will run in Docker on my homelab.
+- Agents will run on my CachyOS desktop and remote development machines.
+- The desktop UI will run on both CachyOS and my Windows ARM64 laptop.
+- SSH may be used for agent installation and configuration, but ongoing telemetry should communicate directly with the aggregator.
+
+## Implementation Strategy
+
+I have approximately three Astra usage resets available and want to accomplish as much as reasonably possible within them.
+
+Phase 1:
+- Investigate Tokscale integration.
+- Validate the native UI framework and memory footprint.
+- Establish project architecture and data models.
+- Implement agent, aggregator, and Docker deployment.
+- Verify end-to-end telemetry ingestion.
+
+Phase 2:
+- Implement the native desktop UI.
+- Add token analytics and subscription monitoring.
+- Add historical charts and live session monitoring.
+- Add system tray integration and notifications.
+
+Phase 3:
+- Improve lifecycle hooks and synchronization reliability.
+- Validate cross-platform builds.
+- Benchmark resource consumption.
+- Expand testing.
+- Conduct an independent architectural, correctness, security, and Rust idiom audit.
+
+Prioritize a functioning end-to-end vertical slice before implementing advanced functionality.
+
+## Out of Scope for Initial MVP
+
+- Remote agent control and approval forwarding.
+- Multi-user organizations.
+- Cloud hosting services.
+- Full feature parity with Token Monitor.
+- Supporting every available AI coding provider.
+- Complex automatic SSH provisioning.
+- Public leaderboards.
+- Excessively sophisticated analytics.
+
+## Overall Goal
+
+Build a genuinely useful, lightweight, native AI coding agent observability platform that combines Token Monitor's analytics with ThatPet-style remote agent monitoring and centralized self-hosted persistence.
+
+The project should reuse existing libraries wherever practical, remain straightforward to maintain, and serve as an opportunity to gain experience with Rust and modern native desktop development without requiring me to learn the entire language before starting.

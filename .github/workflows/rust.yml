@@ -1,0 +1,20 @@
+name: Rust checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev
+      - name: Install Rust checks
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
+      - name: Check Rust projects
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: bash scripts/check-rust.sh

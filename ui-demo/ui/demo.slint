@@ -1,0 +1,366 @@
+import { ScrollView, LineEdit } from "std-widgets.slint";
+import { Palette, Label, Small, Panel, Metric, Rule, Action } from "theme.slint";
+import { History, Bar } from "history.slint";
+export { Bar }
+
+import { ChatTable, Entry } from "chat-table.slint";
+export { Entry }
+import { QuotaPanel, Limit } from "quota-panel.slint";
+export { Limit }
+import { Estimates, EstimateRow } from "estimates.slint";
+export { EstimateRow }
+
+export component DemoWindow inherits Window {
+    title: "Token Tracker";
+    preferred-width: 1130px;
+    preferred-height: 820px;
+    min-width: 820px;
+    min-height: 570px;
+    background: Palette.bg;
+    default-font-family: "Inter";
+
+    in property <string> status: "Connecting";
+    in property <bool> online;
+    in property <string> source;
+    in-out property <bool> editing;
+    in property <string> saved-host;
+    in property <string> saved-port;
+    in-out property <string> settings-error;
+    property <string> draft-host;
+    property <string> draft-port;
+    callback connect(string, string);
+
+    changed editing => {
+        if (root.editing) {
+            root.draft-host = root.saved-host;
+            root.draft-port = root.saved-port;
+        }
+    }
+
+    in property <string> heading;
+    in property <string> context;
+    in property <string> total;
+    in property <string> count-note;
+    in property <string> cost;
+    in property <string> cache;
+    in property <string> cache-note;
+    in property <string> quota-reset;
+    in property <string> quota-remaining;
+    in property <string> quota-used;
+    in property <string> quota-sampled;
+    in property <[Entry]> entries;
+    in property <[Limit]> limits;
+    in property <[Bar]> bars;
+    in property <[string]> legend;
+    in property <[string]> ticks;
+    in property <string> chart-name;
+    in property <string> chart-note;
+    in property <string> chart-empty;
+    in property <bool> detail;
+    in property <bool> quota-mode;
+    in property <bool> long-range;
+    in property <bool> by-model;
+    in property <int> ranking;
+    in property <[EstimateRow]> estimate-rows;
+    in property <int> period-index;
+
+    callback select-entry(int);
+    callback select-quota(int);
+    callback overview();
+    callback range(bool);
+    callback grouping();
+    callback rank(int);
+    callback estimate-period(int);
+
+    VerticalLayout {
+        Rectangle {
+            height: 54px;
+            background: #15191a;
+
+            HorizontalLayout {
+                padding-left: 26px;
+                padding-right: 26px;
+                spacing: 10px;
+
+                Rectangle {
+                    width: 28px;
+
+                    Rectangle {
+                        y: (parent.height - 28px) / 2;
+                        width: 28px;
+                        height: 28px;
+                        border-radius: 7px;
+                        background: Palette.mint;
+
+                        for height-px[i] in [7, 15, 11] : Rectangle {
+                            x: 6px + i * 6px;
+                            y: 20px - height-px * 1px;
+                            width: 4px;
+                            height: height-px * 1px;
+                            border-radius: 1px;
+                            background: #233b30;
+                        }
+                    }
+                }
+
+                Label {
+                    text: "Token Tracker";
+                    font-size: 16px;
+                    font-weight: 700;
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                Small {
+                    text: root.source;
+                    horizontal-stretch: 0;
+                }
+
+                Rectangle {
+                    width: 7px;
+
+                    Rectangle {
+                        width: 7px;
+                        height: 7px;
+                        y: (parent.height - 7px) / 2;
+                        border-radius: 4px;
+                        background: root.online ? Palette.mint : Palette.apricot;
+                    }
+                }
+
+                Small {
+                    text: root.status;
+                    color: root.online ? Palette.mint : Palette.apricot;
+                }
+
+                VerticalLayout {
+                    alignment: center;
+
+                    Action {
+                        caption: "Connection";
+                        chosen => {
+                            root.settings-error = "";
+                            root.editing = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        Rule {}
+
+        ScrollView {
+            content-width: self.visible-width;
+
+            VerticalLayout {
+                padding: 23px;
+                spacing: 14px;
+
+                HorizontalLayout {
+                    VerticalLayout {
+                        spacing: 3px;
+
+                        Label {
+                            text: root.heading == "" ? "Usage overview" : root.heading;
+                            font-size: 30px;
+                            font-weight: 650;
+                        }
+
+                        Small {
+                            text: root.context;
+                        }
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+
+                    if root.detail || root.quota-mode : Action {
+                        caption: "‹  Overview";
+                        active: true;
+                        chosen => {
+                            root.overview();
+                            chart.selected = -1;
+                        }
+                    }
+                }
+
+                Panel {
+                    height: 102px;
+
+                    HorizontalLayout {
+                        padding-top: 12px;
+                        padding-bottom: 12px;
+
+                        Metric {
+                            name: root.quota-mode ? "WINDOW USED" : "TOTAL TOKENS";
+                            value: root.quota-mode ? root.quota-used : root.total;
+                            note: root.quota-mode ? root.quota-sampled : root.count-note;
+                        }
+
+                        Rectangle {
+                            width: 1px;
+                            background: Palette.line;
+                        }
+
+                        Metric {
+                            name: root.quota-mode ? "AVAILABLE" : "API VALUE";
+                            value: root.quota-mode ? root.quota-remaining : root.cost;
+                            note: root.quota-mode ? "Remaining in this window" : "Estimated at API rates";
+                            ink: Palette.mint;
+                        }
+
+                        Rectangle {
+                            width: 1px;
+                            background: Palette.line;
+                        }
+
+                        Metric {
+                            name: root.quota-mode ? "NEXT RESET" : "CACHED INPUT";
+                            value: root.quota-mode ? root.quota-reset : root.cache;
+                            note: root.quota-mode ? "Local time" : root.cache-note;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    height: 260px;
+                    spacing: 14px;
+
+                    chart := History {
+                        horizontal-stretch: 3;
+                        bars: root.bars;
+                        legend: root.legend;
+                        ticks: root.ticks;
+                        long-range: root.long-range;
+                        by-model: root.by-model;
+                        quota: root.quota-mode;
+                        short-range: root.detail ? "24H" : "7D";
+                        heading: root.chart-name;
+                        subtitle: root.chart-note;
+                        empty-message: root.chart-empty;
+
+                        range(value) => {
+                            root.range(value);
+                        }
+
+                        grouping => {
+                            root.grouping();
+                        }
+                    }
+
+                    QuotaPanel {
+                        width: min(305px, root.width * 0.28);
+                        limits: root.limits;
+
+                        select-quota(index) => {
+                            root.select-quota(index);
+                            chart.selected = -1;
+                        }
+                    }
+                }
+
+                ChatTable {
+                    min-height: 240px;
+                    preferred-height: max(250px, root.height - 490px);
+                    entries: root.entries;
+                    detail: root.detail;
+                    quota-mode: root.quota-mode;
+                    ranking: root.ranking;
+
+                    rank(index) => {
+                        root.rank(index);
+                    }
+
+                    select-entry(index) => {
+                        root.select-entry(index);
+                        chart.selected = -1;
+                    }
+                }
+
+                Estimates {
+                    rows: root.estimate-rows;
+                    detail: root.detail;
+                    period: root.period-index;
+
+                    choose(index) => {
+                        root.estimate-period(index);
+                    }
+                }
+            }
+        }
+    }
+
+    if root.editing : Rectangle {
+        background: #080a0bcc;
+
+        TouchArea {}
+
+        Panel {
+            width: 420px;
+            height: 308px;
+
+            VerticalLayout {
+                spacing: 10px;
+                padding: 22px;
+
+                Label {
+                    text: "Aggregator connection";
+                    font-size: 22px;
+                    font-weight: 650;
+                }
+
+                Small {
+                    text: "Saved on this device";
+                }
+
+                Small {
+                    text: "Server address";
+                }
+
+                LineEdit {
+                    text <=> root.draft-host;
+                    placeholder-text: "192.168.1.10";
+                }
+
+                Small {
+                    text: "Port";
+                }
+
+                LineEdit {
+                    text <=> root.draft-port;
+                    accepted => {
+                        root.connect(root.draft-host, root.draft-port);
+                    }
+                }
+
+                Small {
+                    text: root.settings-error;
+                    color: Palette.apricot;
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+
+                    Action {
+                        caption: "Cancel";
+                        chosen => {
+                            root.editing = false;
+                        }
+                    }
+
+                    Action {
+                        caption: "Save & connect";
+                        active: true;
+                        chosen => {
+                            root.connect(root.draft-host, root.draft-port);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

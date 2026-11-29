@@ -1,0 +1,252 @@
+import { Palette, Small, Label, Panel, Action } from "theme.slint";
+
+export struct Bar {
+    label: string,
+    value: string,
+    first: float,
+    second: float,
+    third: float,
+    fourth: float,
+    fifth: float,
+}
+
+component BarSegment inherits Rectangle {
+    in property <length> column-width;
+    in property <length> column-height;
+    in property <float> fraction;
+    in property <float> stack-top;
+    in property <color> fill;
+
+    width: max(1px, root.column-width * 0.86);
+    height: root.column-height * root.fraction;
+    y: root.column-height * (1.0 - root.stack-top);
+    background: root.fill;
+}
+
+export component History inherits Panel {
+    in property <[Bar]> bars;
+    in property <[string]> legend;
+    in property <[string]> ticks;
+    in property <string> heading;
+    in property <string> subtitle;
+    in property <string> empty-message;
+    in property <bool> long-range;
+    in property <bool> quota;
+    in property <bool> by-model;
+    in property <string> short-range;
+    in-out property <int> selected: -1;
+    callback range(bool);
+    callback grouping();
+
+    VerticalLayout {
+        padding: 18px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            Label {
+                text: root.heading;
+                font-size: 18px;
+                font-weight: 650;
+                horizontal-stretch: 1;
+            }
+
+            if !root.quota : Action {
+                caption: root.short-range;
+                active: !root.long-range;
+                chosen => {
+                    root.selected = -1;
+                    root.range(false);
+                }
+            }
+
+            if !root.quota : Action {
+                caption: "30D";
+                active: root.long-range;
+                chosen => {
+                    root.selected = -1;
+                    root.range(true);
+                }
+            }
+        }
+
+        Small {
+            text: root.selected >= 0 && root.selected < root.bars.length
+                ? root.bars[root.selected].label + "    " + root.bars[root.selected].value
+                : root.subtitle;
+        }
+
+        plot := Rectangle {
+            vertical-stretch: 1;
+            forward-focus: chart-keys;
+
+            chart-keys := FocusScope {
+                key-pressed(event) => {
+                    if (event.text == Key.LeftArrow) {
+                        root.selected = max(0, root.selected - 1);
+                        return accept;
+                    }
+                    if (event.text == Key.RightArrow) {
+                        root.selected = min(root.bars.length - 1, root.selected + 1);
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+
+            for item[i] in root.ticks : Rectangle {
+                width: parent.width;
+                height: 1px;
+                y: 9px + (plot.height - 18px) * i / 2;
+
+                Small {
+                    x: 0px;
+                    width: 39px;
+                    height: 16px;
+                    y: -8px;
+                    font-size: 10px;
+                    text: item;
+                }
+
+                Rectangle {
+                    x: 40px;
+                    width: parent.width - 40px;
+                    height: 1px;
+                    background: Palette.line;
+                }
+            }
+
+            HorizontalLayout {
+                x: 40px;
+                y: 9px;
+                height: parent.height - 18px;
+                width: parent.width - 40px;
+                spacing: 2px;
+
+                for bar[i] in root.bars : col := Rectangle {
+                    horizontal-stretch: 1;
+                    background: hit.has-hover || root.selected == i ? #333b38 : transparent;
+
+                    BarSegment {
+                        column-width: col.width;
+                        column-height: col.height;
+                        fraction: bar.first;
+                        stack-top: bar.first;
+                        fill: Palette.mint;
+                    }
+
+                    BarSegment {
+                        column-width: col.width;
+                        column-height: col.height;
+                        fraction: bar.second;
+                        stack-top: bar.first + bar.second;
+                        fill: Palette.apricot;
+                    }
+
+                    BarSegment {
+                        column-width: col.width;
+                        column-height: col.height;
+                        fraction: bar.third;
+                        stack-top: bar.first + bar.second + bar.third;
+                        fill: Palette.blue;
+                    }
+
+                    BarSegment {
+                        column-width: col.width;
+                        column-height: col.height;
+                        fraction: bar.fourth;
+                        stack-top: bar.first + bar.second + bar.third + bar.fourth;
+                        fill: Palette.lilac;
+                    }
+
+                    BarSegment {
+                        column-width: col.width;
+                        column-height: col.height;
+                        fraction: bar.fifth;
+                        stack-top: bar.first + bar.second + bar.third + bar.fourth + bar.fifth;
+                        fill: Palette.yellow;
+                    }
+
+                    hit := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            chart-keys.focus();
+                            root.selected = i;
+                        }
+                    }
+                }
+            }
+
+            if root.empty-message != "" : Small {
+                text: root.empty-message;
+                horizontal-alignment: center;
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: 40px;
+
+            Small {
+                text: root.bars.length > 0 ? root.bars[0].label : "";
+                font-size: 10px;
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+
+            if root.bars.length >= 20 : Small {
+                text: root.bars[floor(root.bars.length / 2)].label;
+                font-size: 10px;
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+
+            Small {
+                text: root.bars.length > 0 ? root.bars[root.bars.length - 1].label : "";
+                font-size: 10px;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 7px;
+
+            for name[i] in root.legend : HorizontalLayout {
+                spacing: 4px;
+
+                Rectangle {
+                    width: 7px;
+
+                    Rectangle {
+                        y: (parent.height - 7px) / 2;
+                        width: 7px;
+                        height: 7px;
+                        border-radius: 2px;
+                        background: i == 0 ? Palette.mint
+                            : i == 1 ? Palette.apricot
+                            : i == 2 ? Palette.blue
+                            : i == 3 ? Palette.lilac
+                            : Palette.yellow;
+                    }
+                }
+
+                Small {
+                    text: name;
+                    font-size: 11px;
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+
+            if !root.quota : Action {
+                caption: root.by-model ? "By model ⇄" : "By type ⇄";
+                chosen => {
+                    root.grouping();
+                }
+            }
+        }
+    }
+}
