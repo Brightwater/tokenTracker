@@ -12,6 +12,13 @@ use token_tracker_protocol::{
     },
 };
 
+/// Loads a SQL file from `aggregator/sql/dashboard/` at compile time.
+macro_rules! dashboard_sql {
+    ($file:literal) => {
+        include_str!(concat!("../sql/dashboard/", $file))
+    };
+}
+
 /// Returns a consistent snapshot of usage for the native dashboard.
 pub async fn get(
     State(pool): State<SqlitePool>,
@@ -22,11 +29,11 @@ pub async fn get(
         StatusCode::SERVICE_UNAVAILABLE
     })?;
 
-    let revision: i64 =
-        sqlx::query_scalar("SELECT coalesce(sum(last_committed_sequence), 0) FROM collectors")
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let revision: i64 = sqlx::query_scalar(dashboard_sql!("revision.sql"))
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+
     let etag = format!("\"{revision}\"");
     if headers
         .get(header::IF_NONE_MATCH)
@@ -48,57 +55,32 @@ pub async fn get(
 
 /// Reads cumulative totals, completed days, observed chat growth, and recent account samples within one snapshot transaction.
 async fn snapshot(db: &mut SqliteConnection) -> Result<Dashboard, sqlx::Error> {
-    let collectors = sqlx::query_scalar("SELECT count(*) FROM collectors")
+    let collectors = sqlx::query_scalar(dashboard_sql!("collector-count.sql"))
         .fetch_one(&mut *db)
         .await?;
 
-    let chats = sqlx::query(
-        "WITH ranked AS (
-            SELECT
-                *,
-                row_number() OVER (
-                    PARTITION BY collector_id, client, session_id, model, model_provider
-                    ORDER BY sequence_number DESC
-                ) AS rank
-            FROM chat_usage_readings
-        )
-        SELECT *
-        FROM ranked
-        WHERE rank = 1",
-    )
-    .map(|row: SqliteRow| ChatModel {
-        chat: chat_id(&row),
-        model: row.get("model"),
-        provider: row.get("model_provider"),
-        tokens: token_counts(&row),
-        messages: row.get("message_count"),
-        usd: row.get("estimated_cost_usd"),
-    })
-    .fetch_all(&mut *db)
-    .await?;
+    let chats = sqlx::query(dashboard_sql!("latest-chats.sql"))
+        .map(|row: SqliteRow| ChatModel {
+            chat: chat_id(&row),
+            model: row.get("model"),
+            provider: row.get("model_provider"),
+            tokens: token_counts(&row),
+            messages: row.get("message_count"),
+            usd: row.get("estimated_cost_usd"),
+        })
+        .fetch_all(&mut *db)
+        .await?;
 
-    let days = sqlx::query(
-        "SELECT
-            usage_date,
-            model,
-            sum(input_tokens) AS input_tokens,
-            sum(cache_read_tokens) AS cache_read_tokens,
-            sum(cache_write_tokens) AS cache_write_tokens,
-            sum(output_tokens) AS output_tokens,
-            sum(reasoning_tokens) AS reasoning_tokens
-        FROM daily_model_usage
-        WHERE usage_date >= date('now', '-32 days')
-        GROUP BY usage_date, model",
-    )
-    .map(|row: SqliteRow| DailyModel {
-        date: row.get("usage_date"),
-        model: row.get("model"),
-        tokens: token_counts(&row),
-    })
-    .fetch_all(&mut *db)
-    .await?;
+    let days = sqlx::query(dashboard_sql!("daily-model-usage.sql"))
+        .map(|row: SqliteRow| DailyModel {
+            date: row.get("usage_date"),
+            model: row.get("model"),
+            tokens: token_counts(&row),
+        })
+        .fetch_all(&mut *db)
+        .await?;
 
-    let activity = sqlx::query(include_str!("../sql/chat-activity.sql"))
+    let activity = sqlx::query(dashboard_sql!("chat-activity.sql"))
         .map(|row: SqliteRow| ChatActivity {
             chat: chat_id(&row),
             model: row.get("model"),
@@ -108,65 +90,29 @@ async fn snapshot(db: &mut SqliteConnection) -> Result<Dashboard, sqlx::Error> {
         .fetch_all(&mut *db)
         .await?;
 
-    let quota = sqlx::query(
-        "WITH samples AS (
-            SELECT
-                q.provider,
-                q.account_id,
-                a.provider_account_id,
-                CASE
-                    WHEN q.account_id IS NULL THEN q.collector_id
-                END AS quota_collector_id,
-                CASE
-                    WHEN q.account_id IS NOT NULL THEN 'account:' || q.account_id
-                    ELSE 'collector:' || q.collector_id
-                END AS account_key,
-                q.window_name,
-                coalesce(q.limit_id, '') AS limiter,
-                coalesce(q.source_at_ms, q.observed_at_ms) AS time_ms,
-                q.resets_at_ms,
-                q.used_percent,
-                q.observed_at_ms,
-                q.sequence_number
-            FROM quota_readings q
-            LEFT JOIN accounts a ON a.account_id = q.account_id
-        ),
-        ranked AS (
-            SELECT
-                *,
-                row_number() OVER (
-                    PARTITION BY provider, account_key, window_name, limiter
-                    ORDER BY time_ms DESC, observed_at_ms DESC, sequence_number DESC
-                ) AS rank
-            FROM samples
-        )
-        SELECT *
-        FROM ranked
-        WHERE rank <= 32
-        ORDER BY provider, account_key, limiter, window_name, time_ms, rank DESC",
-    )
-    .map(|row: SqliteRow| {
-        let provider: String = row.get("provider");
-        let account = quota_account_label(
-            &provider,
-            row.get("account_id"),
-            row.get("provider_account_id"),
-            row.get("quota_collector_id"),
-        );
-        QuotaPoint {
-            provider,
-            account,
-            window: row.get("window_name"),
-            limit: row.get("limiter"),
-            time_ms: row.get("time_ms"),
-            reset_ms: row.get("resets_at_ms"),
-            used: row.get("used_percent"),
-        }
-    })
-    .fetch_all(&mut *db)
-    .await?;
+    let quota = sqlx::query(dashboard_sql!("quota-samples.sql"))
+        .map(|row: SqliteRow| {
+            let provider: String = row.get("provider");
+            let account = quota_account_label(
+                &provider,
+                row.get("account_id"),
+                row.get("provider_account_id"),
+                row.get("quota_collector_id"),
+            );
+            QuotaPoint {
+                provider,
+                account,
+                window: row.get("window_name"),
+                limit: row.get("limiter"),
+                time_ms: row.get("time_ms"),
+                reset_ms: row.get("resets_at_ms"),
+                used: row.get("used_percent"),
+            }
+        })
+        .fetch_all(&mut *db)
+        .await?;
 
-    let candidates = sqlx::query(include_str!("../sql/quota-estimates.sql"))
+    let candidates = sqlx::query(dashboard_sql!("quota-estimates.sql"))
         .fetch_all(&mut *db)
         .await?;
     let estimates = estimate_quota(&candidates);

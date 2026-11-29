@@ -17,8 +17,10 @@ pub async fn connect(path: &Path) -> Result<SqlitePool, sqlx::Error> {
         .max_connections(4)
         .connect_with(options)
         .await?;
-    let mut migration = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let version: i64 = sqlx::query_scalar("PRAGMA user_version")
+    let mut migration = pool
+        .begin_with(include_str!("../sql/database/begin-immediate.sql"))
+        .await?;
+    let version: i64 = sqlx::query_scalar(include_str!("../sql/database/schema-version.sql"))
         .fetch_one(&mut *migration)
         .await?;
     match version {

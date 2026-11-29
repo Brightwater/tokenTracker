@@ -10,6 +10,15 @@ use token_tracker_protocol::{
 
 type ApiError = (StatusCode, &'static str);
 
+/// Loads a SQL file from `aggregator/sql/ingest/` at compile time.
+macro_rules! ingest_sql {
+    ($file:literal) => {
+        include_str!(concat!("../sql/ingest/", $file))
+    };
+}
+
+const COLLECTOR_SEQUENCE_SQL: &str = ingest_sql!("collector-sequence.sql");
+
 /// Maps invalid readings to client errors and leaves transient database failures retryable.
 fn database_error(error: sqlx::Error) -> ApiError {
     if let Some(db) = error.as_database_error()
@@ -29,13 +38,12 @@ pub async fn checkpoint(
     State(pool): State<SqlitePool>,
     Path(id): Path<String>,
 ) -> Result<Json<Checkpoint>, ApiError> {
-    let sequence =
-        sqlx::query_scalar("SELECT last_committed_sequence FROM collectors WHERE collector_id = ?")
-            .bind(id)
-            .fetch_optional(&pool)
-            .await
-            .map_err(database_error)?
-            .unwrap_or(0);
+    let sequence = sqlx::query_scalar(COLLECTOR_SEQUENCE_SQL)
+        .bind(id)
+        .fetch_optional(&pool)
+        .await
+        .map_err(database_error)?
+        .unwrap_or(0);
     Ok(Json(Checkpoint {
         last_committed_sequence: sequence,
     }))
@@ -48,21 +56,15 @@ pub async fn resume(
 ) -> Result<Json<Resume>, ApiError> {
     let mut tx = pool.begin().await.map_err(database_error)?;
     let mut result = Resume {
-        last_committed_sequence: sqlx::query_scalar(
-            "SELECT last_committed_sequence FROM collectors WHERE collector_id=?",
-        )
-        .bind(&id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(database_error)?
-        .unwrap_or(0),
+        last_committed_sequence: sqlx::query_scalar(COLLECTOR_SEQUENCE_SQL)
+            .bind(&id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(database_error)?
+            .unwrap_or(0),
         ..Resume::default()
     };
-    let latest = "WITH ranked AS (
-        SELECT *, row_number() OVER (PARTITION BY client, session_id, model, model_provider
-            ORDER BY sequence_number DESC) AS rank FROM chat_usage_readings WHERE collector_id=?
-        ) SELECT * FROM ranked WHERE rank=1";
-    for row in sqlx::query(latest)
+    for row in sqlx::query(ingest_sql!("collector-latest-chats.sql"))
         .bind(&id)
         .fetch_all(&mut *tx)
         .await
@@ -83,15 +85,13 @@ pub async fn resume(
             },
         });
     }
-    result.completed_days = sqlx::query_scalar(
-        "SELECT DISTINCT usage_date FROM daily_model_usage WHERE collector_id=?",
-    )
-    .bind(&id)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(database_error)?
-    .into_iter()
-    .collect();
+    result.completed_days = sqlx::query_scalar(ingest_sql!("collector-completed-days.sql"))
+        .bind(&id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(database_error)?
+        .into_iter()
+        .collect();
     tx.commit().await.map_err(database_error)?;
     Ok(Json(result))
 }
@@ -114,21 +114,20 @@ pub async fn append(
     }
 
     let mut tx = pool
-        .begin_with("BEGIN IMMEDIATE")
+        .begin_with(include_str!("../sql/database/begin-immediate.sql"))
         .await
         .map_err(database_error)?;
-    sqlx::query("INSERT INTO collectors (collector_id) VALUES (?) ON CONFLICT DO NOTHING")
+    sqlx::query(ingest_sql!("ensure-collector.sql"))
         .bind(&id)
         .execute(&mut *tx)
         .await
         .map_err(database_error)?;
 
-    let mut last: i64 =
-        sqlx::query_scalar("SELECT last_committed_sequence FROM collectors WHERE collector_id = ?")
-            .bind(&id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(database_error)?;
+    let mut last: i64 = sqlx::query_scalar(COLLECTOR_SEQUENCE_SQL)
+        .bind(&id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(database_error)?;
     if batch.first_sequence != last.saturating_add(1) {
         return Err((StatusCode::CONFLICT, "poll the current checkpoint"));
     }
@@ -139,7 +138,7 @@ pub async fn append(
         last = sequence;
     }
 
-    sqlx::query("UPDATE collectors SET last_committed_sequence = ? WHERE collector_id = ?")
+    sqlx::query(ingest_sql!("update-collector-sequence.sql"))
         .bind(last)
         .bind(&id)
         .execute(&mut *tx)
@@ -164,11 +163,7 @@ async fn store(
             session_id,
             usage,
         } => {
-            let insert = "INSERT INTO chat_usage_readings
-                (collector_id, sequence_number, observed_at_ms, session_id, client, model, model_provider,
-                 input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, message_count, estimated_cost_usd)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
-            sqlx::query(insert)
+            sqlx::query(ingest_sql!("insert-chat-reading.sql"))
                 .bind(id)
                 .bind(seq)
                 .bind(observed_at_ms)
@@ -197,11 +192,7 @@ async fn store(
                 return Err((StatusCode::BAD_REQUEST, "empty day"));
             }
             for usage in rows {
-                let insert = "INSERT INTO daily_model_usage
-                    (collector_id, sequence_number, observed_at_ms, usage_date, client, model, model_provider,
-                     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, message_count, estimated_cost_usd, day_cost_is_complete)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
-                sqlx::query(insert)
+                sqlx::query(ingest_sql!("insert-daily-model-usage.sql"))
                     .bind(id)
                     .bind(seq)
                     .bind(observed_at_ms)
@@ -249,10 +240,8 @@ async fn store_quota(
     }
     let mut account = None;
     if let Some(external_id) = provider_account_id {
-        let upsert = "INSERT INTO accounts (provider, provider_account_id)
-                    VALUES (?,?) ON CONFLICT(provider, provider_account_id) DO UPDATE SET provider = excluded.provider RETURNING account_id";
         account = Some(
-            sqlx::query_scalar::<_, i64>(upsert)
+            sqlx::query_scalar::<_, i64>(ingest_sql!("upsert-account.sql"))
                 .bind(&provider)
                 .bind(external_id)
                 .fetch_one(&mut *db)
@@ -261,11 +250,7 @@ async fn store_quota(
         );
     }
     for window in windows {
-        let insert = "INSERT INTO quota_readings
-                    (collector_id, sequence_number, observed_at_ms, source_at_ms, provider, account_id, client, session_id, limit_id,
-                     window_name, window_minutes, resets_at_ms, used_percent)
-                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)";
-        sqlx::query(insert)
+        sqlx::query(ingest_sql!("insert-quota-reading.sql"))
             .bind(id)
             .bind(seq)
             .bind(observed_at_ms)

@@ -22,7 +22,7 @@ pub fn router(pool: SqlitePool) -> Router {
 
 /// Reports whether the service can complete a database query.
 async fn health(State(pool): State<SqlitePool>) -> Result<&'static str, StatusCode> {
-    sqlx::query("SELECT 1")
+    sqlx::query(include_str!("../sql/database/health-check.sql"))
         .execute(&pool)
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
