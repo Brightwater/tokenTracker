@@ -190,6 +190,9 @@ fn walk_session_mtimes(
             }
             walk_session_mtimes(&path, wanted, next_session, depth + 1, found);
         } else if file_type.is_file() {
+            if is_ignored_sidecar(&path) {
+                continue;
+            }
             let matched = enclosing_session.or_else(|| {
                 path.file_stem()
                     .and_then(|s| s.to_str())
@@ -202,6 +205,17 @@ fn walk_session_mtimes(
             }
         }
     }
+}
+
+/// Skips SQLite read sidecars and lock files whose mtime changes when scanning read-only.
+fn is_ignored_sidecar(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    name.ends_with("-shm")
+        || name.ends_with("-wal")
+        || name.ends_with("-journal")
+        || name.ends_with(".lock")
 }
 
 /// Stores the latest observed whole-second mtime for `session_id`.
@@ -240,9 +254,19 @@ mod tests {
         fs::create_dir_all(&agy_dir).expect("create agy dir");
         fs::write(agy_dir.join("transcript.jsonl"), "{}").expect("write agy log");
 
-        let wanted: HashSet<&str> = ["rollout-2026-11-04T21-55-15-abc", "session-uuid-123"]
-            .into_iter()
-            .collect();
+        let sidecar_dir = root.path().join("conversations");
+        fs::create_dir_all(&sidecar_dir).expect("create conversations dir");
+        fs::write(sidecar_dir.join("only-sidecar-id.db-shm"), "").expect("write shm");
+        fs::write(sidecar_dir.join("only-sidecar-id.db-wal"), "").expect("write wal");
+        fs::write(sidecar_dir.join("only-sidecar-id.lock"), "").expect("write lock");
+
+        let wanted: HashSet<&str> = [
+            "rollout-2026-11-04T21-55-15-abc",
+            "session-uuid-123",
+            "only-sidecar-id",
+        ]
+        .into_iter()
+        .collect();
         let mut found = HashMap::new();
         walk_session_mtimes(root.path(), &wanted, None, 0, &mut found);
 
@@ -256,5 +280,6 @@ mod tests {
                 .get("session-uuid-123")
                 .is_some_and(|&ms| ms > 0 && ms % 1_000 == 0)
         );
+        assert!(!found.contains_key("only-sidecar-id"));
     }
 }
