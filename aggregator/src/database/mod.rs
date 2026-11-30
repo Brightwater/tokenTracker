@@ -1,5 +1,6 @@
 pub mod dashboard;
 pub mod ingest;
+pub mod pricing;
 
 use std::{path::Path, time::Duration};
 
@@ -39,10 +40,15 @@ pub async fn connect(path: &Path) -> Result<SqlitePool, sqlx::Error> {
                 .execute(&mut *migration)
                 .await?;
         }
-        3 => {}
+        3 => {
+            sqlx::raw_sql(database_sql!("migrate-v3-to-v4.sql"))
+                .execute(&mut *migration)
+                .await?;
+        }
+        4 => {}
         _ => {
             return Err(sqlx::Error::Protocol(format!(
-                "unsupported schema version {version}; expected 0 or 3"
+                "unsupported schema version {version}; expected 0, 3, or 4"
             )));
         }
     }

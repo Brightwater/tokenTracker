@@ -11,6 +11,7 @@ pub fn router(pool: SqlitePool) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/v1/dashboard", get(crate::dashboard::get))
+        .route("/v1/prices", get(crate::pricing::get))
         .route("/v2/collectors/{id}/resume", get(crate::ingest::resume))
         .route(
             "/v2/collectors/{id}/checkpoint",

@@ -1,5 +1,6 @@
 mod config;
 mod observe;
+mod quota;
 mod service;
 mod tokscale;
 mod watcher;
@@ -31,7 +32,7 @@ fn main() -> Result<()> {
         }
         [cmd] if cmd == "chats" => tokscale::chats()?,
         [cmd] if cmd == "daily" => tokscale::daily()?,
-        [cmd] if cmd == "quota" => tokscale::quota()?,
+        [cmd] if cmd == "quota" => serde_json::to_value(quota::fetch_all_standalone()?)?,
         _ => return Err(USAGE.into()),
     };
     serde_json::to_writer_pretty(io::stdout().lock(), &report)?;

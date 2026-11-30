@@ -82,3 +82,14 @@ pub struct SubscriptionValue {
     pub correlation: Option<f64>,
     pub warning: Option<String>,
 }
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ModelPrice {
+    pub model: String,
+    pub provider: Option<String>,
+    pub input_per_million: f64,
+    pub output_per_million: f64,
+    pub cache_read_per_million: Option<f64>,
+    pub cache_write_per_million: Option<f64>,
+    pub updated_at_ms: i64,
+}

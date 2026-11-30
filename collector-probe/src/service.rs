@@ -1,4 +1,4 @@
-use crate::{Result, config, observe, tokscale, watcher};
+use crate::{Result, config, observe, quota, tokscale, watcher};
 use reqwest::blocking::Client;
 use std::{
     env, mem,
@@ -162,15 +162,9 @@ fn connected(
     }
 }
 
-/// Uploads current account samples in batches while allowing token sync to continue if Tokscale quota is unavailable.
+/// Uploads live provider quota samples in batches without requiring any external CLI.
 fn sample_quota(client: &Client, endpoint: &str, mut sequence: i64) -> Result<i64> {
-    let readings = match tokscale::quota_readings() {
-        Ok(readings) => readings,
-        Err(err) => {
-            warn!(error = %err, "skipping quota sample");
-            return Ok(sequence);
-        }
-    };
+    let readings = quota::fetch_all(client);
     let mut events = Vec::new();
     for reading in readings {
         events.push(Event::Quota(reading));

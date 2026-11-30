@@ -806,6 +806,7 @@ mod tests {
                 observed_at_ms: now - 30_000,
                 total_tokens: 200,
                 prior_tokens: Some(100),
+                token_deltas: None,
                 cost_delta: Some(1.0),
             },
             ChatDeltaRow {
@@ -818,6 +819,7 @@ mod tests {
                 observed_at_ms: now - 20_000,
                 total_tokens: 300,
                 prior_tokens: Some(100),
+                token_deltas: None,
                 cost_delta: Some(2.0),
             },
         ];
@@ -890,6 +892,7 @@ mod tests {
             observed_at_ms,
             total_tokens: 2_000,
             prior_tokens: Some(1_000),
+            token_deltas: None,
             cost_delta: Some(cost),
         };
         let chat_deltas = vec![
@@ -972,6 +975,7 @@ mod tests {
             observed_at_ms: now - 30_000,
             total_tokens: 2_000,
             prior_tokens: Some(1_000),
+            token_deltas: None,
             cost_delta: Some(2.5),
         }];
         let single_values =
@@ -1048,6 +1052,7 @@ mod tests {
                 observed_at_ms: now - 250_000,
                 total_tokens: 2_000,
                 prior_tokens: Some(1_000),
+                token_deltas: None,
                 cost_delta: Some(20.0),
             },
             ChatDeltaRow {
@@ -1060,6 +1065,7 @@ mod tests {
                 observed_at_ms: now - 150_000,
                 total_tokens: 3_000,
                 prior_tokens: Some(2_000),
+                token_deltas: None,
                 cost_delta: Some(10.0),
             },
             ChatDeltaRow {
@@ -1072,6 +1078,7 @@ mod tests {
                 observed_at_ms: now - 50_000,
                 total_tokens: 4_000,
                 prior_tokens: Some(3_000),
+                token_deltas: None,
                 cost_delta: Some(2.0),
             },
         ];

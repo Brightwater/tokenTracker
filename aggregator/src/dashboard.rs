@@ -12,6 +12,7 @@ use tracing::error;
 
 use crate::{
     database::dashboard::{self, QuotaSample, Snapshot, SnapshotData, SnapshotError},
+    pricing::PriceCatalog,
     quota,
 };
 
@@ -38,7 +39,7 @@ pub async fn get(
         Snapshot::NotModified => Ok(StatusCode::NOT_MODIFIED.into_response()),
         Snapshot::Data(data) => {
             let etag = format!("\"{}\"", data.revision);
-            let payload = build_dashboard(data, current_time_ms());
+            let payload = build_dashboard(*data, current_time_ms());
             Ok(([(header::ETAG, etag)], Json(payload)).into_response())
         }
     }
@@ -64,8 +65,25 @@ fn current_time_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Formats raw snapshot rows into the public dashboard payload.
-fn build_dashboard(data: SnapshotData, now_ms: i64) -> Dashboard {
+/// Formats raw snapshot rows into the public dashboard payload, applying centralized API pricing.
+fn build_dashboard(mut data: SnapshotData, now_ms: i64) -> Dashboard {
+    let catalog = PriceCatalog::from_rows(data.prices);
+    for chat in &mut data.chats {
+        if let Some(cost) =
+            catalog.calculate_cost(&chat.model, chat.provider.as_deref(), chat.tokens)
+        {
+            chat.usd = Some(cost);
+        }
+    }
+    for delta in &mut data.chat_deltas {
+        if let Some(tokens) = delta.token_deltas
+            && let Some(cost) =
+                catalog.calculate_cost(&delta.model, delta.model_provider.as_deref(), tokens)
+        {
+            delta.cost_delta = Some(cost);
+        }
+    }
+
     let quota_points = data.quota.into_iter().map(format_quota_point).collect();
     let analysis = quota::analyze(
         &data.quota_history,

@@ -1,12 +1,8 @@
 use crate::Result;
-use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashSet;
 use std::fs::File;
 use std::io::ErrorKind;
-use std::process::{Command, Stdio};
-use token_tracker_protocol::{QuotaReading, Window};
 use tokio::runtime::Runtime;
 use tokscale_core::{
     GroupBy, ModelAliasMap, ReportOptions, TokenBreakdown, scanner::ScannerSettings,
@@ -17,34 +13,6 @@ use tokscale_core::{
 struct LocalSettings {
     scanner: ScannerSettings,
     model_aliases: ModelAliasMap,
-}
-
-#[derive(Deserialize)]
-struct CliUsageReport {
-    provider: Option<String>,
-    account: Option<CliAccount>,
-    plan: Option<Value>,
-    #[serde(default)]
-    metrics: Vec<CliMetric>,
-    freshness: Option<CliFreshness>,
-}
-
-#[derive(Deserialize)]
-struct CliAccount {
-    id: Option<String>,
-}
-
-#[derive(Deserialize, Serialize)]
-struct CliMetric {
-    label: Option<String>,
-    used_percent: Option<f64>,
-    resets_at: Option<String>,
-}
-
-#[derive(Deserialize, Serialize)]
-struct CliFreshness {
-    fetched_at: Option<i64>,
-    stale: Option<bool>,
 }
 
 /// Loads local Tokscale settings, enables offline mode, and registers global model aliases.
@@ -175,135 +143,4 @@ pub fn daily() -> Result<Value> {
         days.push(entry);
     }
     Ok(Value::Array(days))
-}
-
-/// Runs the optional Tokscale CLI and deserializes its JSON quota output.
-fn fetch_cli_usage() -> Result<Vec<CliUsageReport>> {
-    let output = Command::new("tokscale")
-        .args(["usage", "--json"])
-        .stderr(Stdio::inherit())
-        .output()
-        .map_err(|err| format!("live quota requires the optional Tokscale CLI: {err}"))?;
-    if !output.status.success() {
-        return Err(format!("tokscale usage exited with {}", output.status).into());
-    }
-    Ok(serde_json::from_slice(&output.stdout)?)
-}
-
-/// Fetches subscription quota readings with the account, plan, and freshness details available.
-pub fn quota() -> Result<Value> {
-    let readings = fetch_cli_usage()?
-        .into_iter()
-        .map(|row| {
-            json!({
-                "provider": row.provider,
-                "reported_account_id": row.account.and_then(|account| account.id),
-                "plan": row.plan,
-                "metrics": row.metrics,
-                "freshness": row.freshness
-            })
-        })
-        .collect();
-    Ok(Value::Array(readings))
-}
-
-/// Converts current Tokscale account metrics into unattributed subscription observations.
-pub fn quota_readings() -> Result<Vec<QuotaReading>> {
-    let reports = fetch_cli_usage()?;
-    let observed_at_ms = Utc::now().timestamp_millis();
-    Ok(reports
-        .into_iter()
-        .filter_map(|report| quota_reading(report, observed_at_ms))
-        .collect())
-}
-
-/// Keeps usable percentage windows and skips accounts that Tokscale marks stale.
-fn quota_reading(report: CliUsageReport, observed_at_ms: i64) -> Option<QuotaReading> {
-    if report
-        .freshness
-        .as_ref()
-        .is_some_and(|freshness| freshness.stale == Some(true))
-    {
-        return None;
-    }
-
-    let mut windows = Vec::new();
-    let mut labels = HashSet::new();
-    for metric in report.metrics {
-        let Some(name) = metric.label else {
-            continue;
-        };
-        let Some(percent) = metric.used_percent else {
-            continue;
-        };
-        if name.is_empty() || !(0.0..=100.0).contains(&percent) || !labels.insert(name.clone()) {
-            continue;
-        }
-        let resets_at_ms = metric
-            .resets_at
-            .as_deref()
-            .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
-            .map(|time| time.timestamp_millis());
-        windows.push(Window {
-            name,
-            minutes: None,
-            resets_at_ms,
-            used_percent: percent,
-        });
-    }
-    if windows.is_empty() {
-        return None;
-    }
-
-    let source_at_ms = report
-        .freshness
-        .and_then(|freshness| freshness.fetched_at)
-        .and_then(|seconds| seconds.checked_mul(1000))
-        .unwrap_or(observed_at_ms);
-
-    Some(QuotaReading {
-        observed_at_ms,
-        source_at_ms,
-        provider: report.provider?,
-        provider_account_id: report.account.and_then(|account| account.id),
-        client: None,
-        session_id: None,
-        limit_id: None,
-        windows,
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{CliUsageReport, quota_reading};
-    use serde_json::json;
-
-    /// Checks source timestamps, stale reports, and account attribution across generic quota windows.
-    #[test]
-    fn records_fresh_windows_without_inferring_a_chat() {
-        let mut raw = json!({
-            "provider": "example",
-            "account": {"id": "account"},
-            "freshness": {"fetched_at": 100, "stale": false},
-            "metrics": [
-                {"label": "weekly", "used_percent": 12.5, "resets_at": "1970-01-02T00:00:00Z"},
-                {"label": "short", "used_percent": 0.0},
-                {"label": "short", "used_percent": 0.0},
-                {"label": "invalid", "used_percent": -1.0}
-            ]
-        });
-        let report: CliUsageReport = serde_json::from_value(raw.clone()).unwrap();
-        let reading = quota_reading(report, 105_000).unwrap();
-        assert_eq!(reading.source_at_ms, 100_000);
-        assert_eq!(reading.observed_at_ms, 105_000);
-        assert_eq!(reading.provider_account_id.as_deref(), Some("account"));
-        assert!(reading.client.is_none() && reading.session_id.is_none());
-        assert_eq!(reading.windows.len(), 2);
-        assert_eq!(reading.windows[0].resets_at_ms, Some(86_400_000));
-        assert_eq!(reading.windows[1].used_percent, 0.0);
-
-        raw["freshness"]["stale"] = json!(true);
-        let stale: CliUsageReport = serde_json::from_value(raw).unwrap();
-        assert!(quota_reading(stale, 105_000).is_none());
-    }
 }

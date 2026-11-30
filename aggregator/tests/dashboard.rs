@@ -216,3 +216,72 @@ async fn maps_antigravity_models_to_separate_quota_groups() {
     );
     assert!((sum_points("Anthropic", "Account 3", Some("claude-code")) - 5.0).abs() < 1e-9);
 }
+
+/// Verifies that centralized `model_prices` power `GET /v1/prices`, chat USD totals, and subscription values when collectors omit cost.
+#[tokio::test]
+async fn centralized_model_prices_drive_dashboard_costs_and_subscription_values() {
+    use token_tracker_aggregator::pricing;
+    use token_tracker_protocol::dashboard::ModelPrice;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = database::connect(&dir.path().join("usage.sqlite3"))
+        .await
+        .unwrap();
+
+    database::pricing::upsert_prices(
+        &db,
+        &[ModelPrice {
+            model: "claude-sonnet-4".into(),
+            provider: Some("anthropic".into()),
+            input_per_million: 3.0,
+            output_per_million: 15.0,
+            cache_read_per_million: Some(0.3),
+            cache_write_per_million: Some(3.75),
+            updated_at_ms: 1_700_000_000_000,
+        }],
+    )
+    .await
+    .unwrap();
+
+    let listed = pricing::get(State(db.clone())).await.unwrap().0;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].model, "claude-sonnet-4");
+    assert!((listed[0].input_per_million - 3.0).abs() < 1e-9);
+
+    sqlx::raw_sql(
+        "INSERT INTO collectors (collector_id, last_committed_sequence) VALUES ('vm', 4);
+         INSERT INTO accounts (account_id, provider, provider_account_id) VALUES (1, 'anthropic', 'acct-1');
+         INSERT INTO quota_readings (
+             collector_id, sequence_number, observed_at_ms, source_at_ms, provider,
+             account_id, window_name, window_minutes, resets_at_ms, used_percent
+         ) VALUES
+             ('vm', 1, (unixepoch() - 60) * 1000, (unixepoch() - 60) * 1000, 'anthropic', 1, 'weekly', 10080, (unixepoch() + 86400) * 1000, 10.0),
+             ('vm', 2, unixepoch() * 1000, unixepoch() * 1000, 'anthropic', 1, 'weekly', 10080, (unixepoch() + 86400) * 1000, 12.0);
+         INSERT INTO chat_usage_readings (
+             collector_id, sequence_number, observed_at_ms, client, session_id, model,
+             model_provider, input_tokens, output_tokens, cache_read_tokens,
+             cache_write_tokens, reasoning_tokens, message_count, estimated_cost_usd
+         ) VALUES
+             ('vm', 3, (unixepoch() - 90) * 1000, 'claude-code', 's1', 'claude-sonnet-4', 'anthropic', 1000000, 0, 0, 0, 0, 1, NULL),
+             ('vm', 4, (unixepoch() - 30) * 1000, 'claude-code', 's1', 'claude-sonnet-4', 'anthropic', 2000000, 200000, 0, 0, 0, 2, NULL);",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let response = dashboard::get(State(db), HeaderMap::new()).await.unwrap();
+    let bytes = to_bytes(response.into_body(), 100_000).await.unwrap();
+    let data: Dashboard = serde_json::from_slice(&bytes).unwrap();
+
+    // Total chat tokens: 2M input ($6) + 0.2M output ($3) = $9.00.
+    assert_eq!(data.chats.len(), 1);
+    assert!((data.chats[0].usd.unwrap() - 9.0).abs() < 1e-9);
+
+    // Interval delta: 1M input ($3) + 0.2M output ($3) = $6.00 for +2% weekly -> $300/week.
+    assert_eq!(data.subscription_values.len(), 1);
+    let value = &data.subscription_values[0];
+    assert_eq!(value.window, "weekly");
+    assert!((value.observed_usd - 6.0).abs() < 1e-9);
+    assert!((value.full_window_usd - 300.0).abs() < 1e-9);
+    assert!((value.monthly_usd.unwrap() - (300.0 * 30.0 / 7.0)).abs() < 1e-9);
+}

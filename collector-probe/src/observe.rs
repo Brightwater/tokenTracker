@@ -35,7 +35,7 @@ pub fn scan(
                 reasoning: row.reasoning,
             },
             message_count: i64::from(row.message_count),
-            estimated_cost_usd: Some(row.cost),
+            estimated_cost_usd: None,
         };
         let total = ChatTotal {
             client: usage.client.clone(),
@@ -60,10 +60,6 @@ pub fn scan(
         {
             continue;
         }
-        let cost_is_complete = graph
-            .incomplete_cost_dates
-            .contains(&day.date)
-            .then_some(false);
         let rows = day
             .clients
             .into_iter()
@@ -79,13 +75,13 @@ pub fn scan(
                     reasoning: row.tokens.reasoning,
                 },
                 message_count: i64::from(row.messages),
-                estimated_cost_usd: Some(row.cost),
+                estimated_cost_usd: None,
             })
             .collect();
         emit(Event::Day {
             observed_at_ms: now,
             date: day.date,
-            cost_is_complete,
+            cost_is_complete: None,
             rows,
         })?;
     }

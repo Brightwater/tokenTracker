@@ -2,7 +2,7 @@ use std::{error::Error, io};
 
 use token_tracker_aggregator::{
     config::{self, Config},
-    database, routes,
+    database, pricing, routes,
 };
 use tokio::net::TcpListener;
 use tracing::info;
@@ -26,6 +26,7 @@ fn init_logging() {
 #[tokio::main]
 async fn run(config: Config) -> Result<(), Box<dyn Error>> {
     let pool = database::connect(&config.database_path).await?;
+    let pricing_task = pricing::start_background_refresh(pool.clone()).await;
     let listener = TcpListener::bind(config.listen_address).await?;
     let shutdown = shutdown_signal()?;
     let app = routes::router(pool.clone());
@@ -35,6 +36,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         .with_graceful_shutdown(shutdown)
         .await?;
 
+    pricing_task.abort();
     pool.close().await;
     info!("aggregator shut down cleanly");
     Ok(())

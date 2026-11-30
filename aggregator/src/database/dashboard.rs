@@ -1,8 +1,10 @@
 use sqlx::{Row, SqliteConnection, SqlitePool, sqlite::SqliteRow};
 use token_tracker_protocol::{
     Tokens,
-    dashboard::{ChatActivity, ChatId, ChatModel, DailyModel},
+    dashboard::{ChatActivity, ChatId, ChatModel, DailyModel, ModelPrice},
 };
+
+use super::pricing as db_pricing;
 
 /// Loads a SQL file from `aggregator/sql/dashboard/` at compile time.
 macro_rules! dashboard_sql {
@@ -20,7 +22,7 @@ pub enum SnapshotError {
 /// Result of loading a consistent dashboard snapshot against an optional client revision.
 pub enum Snapshot {
     NotModified,
-    Data(SnapshotData),
+    Data(Box<SnapshotData>),
 }
 
 /// Raw database rows loaded within one consistent read transaction for the dashboard.
@@ -34,6 +36,7 @@ pub struct SnapshotData {
     pub quota_history: Vec<QuotaHistoryRow>,
     pub collector_accounts: Vec<CollectorAccountRow>,
     pub chat_deltas: Vec<ChatDeltaRow>,
+    pub prices: Vec<ModelPrice>,
 }
 
 /// One recent quota sample row before formatting its display account label.
@@ -82,6 +85,7 @@ pub struct ChatDeltaRow {
     pub observed_at_ms: i64,
     pub total_tokens: i64,
     pub prior_tokens: Option<i64>,
+    pub token_deltas: Option<Tokens>,
     pub cost_delta: Option<f64>,
 }
 
@@ -105,7 +109,7 @@ pub async fn load_snapshot(
         .await
         .map_err(SnapshotError::Query)?;
     tx.commit().await.map_err(SnapshotError::Query)?;
-    Ok(Snapshot::Data(data))
+    Ok(Snapshot::Data(Box::new(data)))
 }
 
 /// Runs all dashboard snapshot queries inside the caller's read transaction.
@@ -190,20 +194,33 @@ async fn query_snapshot(
         .await?;
 
     let chat_deltas = sqlx::query(dashboard_sql!("chat-deltas.sql"))
-        .map(|row: SqliteRow| ChatDeltaRow {
-            collector_id: row.get("collector_id"),
-            client: row.get("client"),
-            session_id: row.get("session_id"),
-            model: row.get("model"),
-            model_provider: row.get("model_provider"),
-            account_id: row.get("account_id"),
-            observed_at_ms: row.get("observed_at_ms"),
-            total_tokens: row.get("total_tokens"),
-            prior_tokens: row.get("prior_tokens"),
-            cost_delta: row.get("cost_delta"),
+        .map(|row: SqliteRow| {
+            let prior_tokens: Option<i64> = row.get("prior_tokens");
+            let token_deltas = prior_tokens.map(|_| Tokens {
+                input: row.get("input_delta"),
+                output: row.get("output_delta"),
+                cache_read: row.get("cache_read_delta"),
+                cache_write: row.get("cache_write_delta"),
+                reasoning: row.get("reasoning_delta"),
+            });
+            ChatDeltaRow {
+                collector_id: row.get("collector_id"),
+                client: row.get("client"),
+                session_id: row.get("session_id"),
+                model: row.get("model"),
+                model_provider: row.get("model_provider"),
+                account_id: row.get("account_id"),
+                observed_at_ms: row.get("observed_at_ms"),
+                total_tokens: row.get("total_tokens"),
+                prior_tokens,
+                token_deltas,
+                cost_delta: row.get("cost_delta"),
+            }
         })
         .fetch_all(&mut *db)
         .await?;
+
+    let prices = db_pricing::list_prices_on(&mut *db).await?;
 
     Ok(SnapshotData {
         revision,
@@ -215,6 +232,7 @@ async fn query_snapshot(
         quota_history,
         collector_accounts,
         chat_deltas,
+        prices,
     })
 }
 
