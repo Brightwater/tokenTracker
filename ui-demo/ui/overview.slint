@@ -16,6 +16,8 @@ export struct RecentChatRow {
     title: string,
     meta: string,
     last-active: string,
+    activity: string,
+    is-live: bool,
     tokens: string,
     usd: string,
     chat-index: int,
@@ -187,6 +189,36 @@ export component OverviewView inherits ScrollView {
                                 font-size: Theme.font-xs;
                                 color: Theme.text-muted;
                                 overflow: elide;
+                            }
+                        }
+
+                        if row.is-live: Rectangle {
+                            height: 20px * Theme.scale;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 10px * Theme.scale;
+                            background: Theme.accent-soft;
+
+                            HorizontalLayout {
+                                padding-left: 8px * Theme.scale;
+                                padding-right: 8px * Theme.scale;
+                                spacing: 5px * Theme.scale;
+                                alignment: center;
+
+                                Rectangle {
+                                    width: 6px * Theme.scale;
+                                    height: 6px * Theme.scale;
+                                    border-radius: 3px * Theme.scale;
+                                    y: (parent.height - self.height) / 2;
+                                    background: Theme.accent;
+                                }
+
+                                Text {
+                                    text: row.activity != "" ? row.activity : "LIVE";
+                                    font-size: Theme.font-xs;
+                                    font-weight: 600;
+                                    color: Theme.accent-strong;
+                                    vertical-alignment: center;
+                                }
                             }
                         }
 

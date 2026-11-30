@@ -1,21 +1,15 @@
-use crate::{Result, activity, tokscale, watcher};
+use crate::{Result, tokscale, watcher};
 use chrono::Utc;
 use std::{
     collections::{HashMap, HashSet},
     fs,
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::Path,
     time::UNIX_EPOCH,
 };
 use token_tracker_protocol::{ChatTotal, Event, ModelUsage, Resume, Tokens};
 use tokio::runtime::Runtime;
 use tokscale_core::{BucketTimezone, GroupBy, scanner::ScannerSettings};
-
-/// Latest modification timestamp and best transcript file found for one session.
-struct SessionFileInfo {
-    mtime_ms: i64,
-    transcript_path: Option<(i64, PathBuf)>,
-}
 
 /// Runs one isolated scan in a short-lived child process, reading `Resume` from stdin and writing NDJSON `Event`s to stdout.
 pub fn run_scan_worker(include_completed_days: bool) -> Result<()> {
@@ -53,22 +47,13 @@ pub fn scan(
             .iter()
             .filter_map(|row| row.session_id.as_deref())
             .collect();
-        let session_files = collect_session_files(&scanner_settings, &wanted_sessions);
-        let mut activity_cache: HashMap<(String, String), Option<String>> = HashMap::new();
+        let mtimes = collect_session_mtimes(&scanner_settings, &wanted_sessions);
 
         for row in chats.report.entries {
-            let file_info = row
+            let source_at_ms = row
                 .session_id
                 .as_deref()
-                .and_then(|id| session_files.get(id));
-            let source_at_ms = file_info.map(|info| info.mtime_ms);
-            let live_activity = detect_recent_activity(
-                now,
-                &row.client,
-                row.session_id.as_deref(),
-                file_info,
-                &mut activity_cache,
-            );
+                .and_then(|id| mtimes.get(id).copied());
             let usage = ModelUsage {
                 client: row.client,
                 model: row.model,
@@ -91,13 +76,11 @@ pub fn scan(
                 tokens: usage.tokens,
                 message_count: usage.message_count,
                 source_at_ms,
-                activity: live_activity.clone(),
             };
             if !remote.chats.contains(&total) {
                 emit(Event::Chat {
                     observed_at_ms: now,
                     source_at_ms,
-                    activity: live_activity,
                     session_id: row.session_id,
                     account: None,
                     usage,
@@ -154,32 +137,11 @@ fn non_empty(value: String) -> Option<String> {
     if value.is_empty() { None } else { Some(value) }
 }
 
-/// Tails a session's transcript only when its mtime is within the live activity window, caching per session.
-fn detect_recent_activity(
-    now_ms: i64,
-    client: &str,
-    session_id: Option<&str>,
-    file_info: Option<&SessionFileInfo>,
-    cache: &mut HashMap<(String, String), Option<String>>,
-) -> Option<String> {
-    let session_id = session_id?;
-    let info = file_info?;
-    if now_ms - info.mtime_ms > activity::ACTIVE_TAIL_WINDOW_MS {
-        return None;
-    }
-    let (_, path) = info.transcript_path.as_ref()?;
-    let key = (client.to_owned(), session_id.to_owned());
-    cache
-        .entry(key)
-        .or_insert_with(|| activity::detect(client, path))
-        .clone()
-}
-
-/// Scans configured client directories to find each session's latest mtime and transcript file path.
-fn collect_session_files(
+/// Scans configured client directories to find each session's latest file modification time.
+fn collect_session_mtimes(
     settings: &ScannerSettings,
     wanted: &HashSet<&str>,
-) -> HashMap<String, SessionFileInfo> {
+) -> HashMap<String, i64> {
     let mut found = HashMap::new();
     if wanted.is_empty() {
         return found;
@@ -189,19 +151,19 @@ fn collect_session_files(
     };
     for root in sources.roots() {
         if root.is_dir() {
-            walk_session_files(root, wanted, None, 0, &mut found);
+            walk_session_mtimes(root, wanted, None, 0, &mut found);
         }
     }
     found
 }
 
-/// Recursively collects whole-second file mtimes and transcript paths matching session stems or directories.
-fn walk_session_files(
+/// Recursively collects whole-second file mtimes matching either a session file stem or session directory.
+fn walk_session_mtimes(
     dir: &Path,
     wanted: &HashSet<&str>,
     enclosing_session: Option<&str>,
     depth: usize,
-    found: &mut HashMap<String, SessionFileInfo>,
+    found: &mut HashMap<String, i64>,
 ) {
     const MAX_DEPTH: usize = 8;
     if depth > MAX_DEPTH {
@@ -224,9 +186,9 @@ fn walk_session_files(
             if let Some(session) = next_session
                 && let Some(mtime_ms) = file_mtime_ms(&path)
             {
-                record_session_file(found, session, mtime_ms, None);
+                record_mtime(found, session, mtime_ms);
             }
-            walk_session_files(&path, wanted, next_session, depth + 1, found);
+            walk_session_mtimes(&path, wanted, next_session, depth + 1, found);
         } else if file_type.is_file() {
             if is_ignored_sidecar(&path) {
                 continue;
@@ -239,25 +201,10 @@ fn walk_session_files(
             if let Some(session) = matched
                 && let Some(mtime_ms) = file_mtime_ms(&path)
             {
-                let transcript = is_transcript_file(&path).then_some(path.as_path());
-                record_session_file(found, session, mtime_ms, transcript);
+                record_mtime(found, session, mtime_ms);
             }
         }
     }
-}
-
-/// Returns true for lightweight JSON/JSONL transcript files eligible for live activity tailing.
-fn is_transcript_file(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-        return false;
-    };
-    if name == "transcript_full.jsonl" {
-        return false;
-    }
-    matches!(
-        path.extension().and_then(|e| e.to_str()),
-        Some("jsonl" | "json")
-    )
 }
 
 /// Skips SQLite read sidecars and lock files whose mtime changes when scanning read-only.
@@ -271,29 +218,12 @@ fn is_ignored_sidecar(path: &Path) -> bool {
         || name.ends_with(".lock")
 }
 
-/// Stores the latest observed whole-second mtime and newest transcript path for `session_id`.
-fn record_session_file(
-    found: &mut HashMap<String, SessionFileInfo>,
-    session_id: &str,
-    mtime_ms: i64,
-    transcript: Option<&Path>,
-) {
-    let entry = found
+/// Stores the latest observed whole-second mtime for `session_id`.
+fn record_mtime(found: &mut HashMap<String, i64>, session_id: &str, mtime_ms: i64) {
+    found
         .entry(session_id.to_owned())
-        .or_insert(SessionFileInfo {
-            mtime_ms,
-            transcript_path: None,
-        });
-    entry.mtime_ms = entry.mtime_ms.max(mtime_ms);
-    if let Some(path) = transcript {
-        let replace = match &entry.transcript_path {
-            None => true,
-            Some((prev_ms, _)) => mtime_ms >= *prev_ms,
-        };
-        if replace {
-            entry.transcript_path = Some((mtime_ms, path.to_path_buf()));
-        }
-    }
+        .and_modify(|current| *current = (*current).max(mtime_ms))
+        .or_insert(mtime_ms);
 }
 
 /// Reads a path's modification time as UTC Unix milliseconds truncated to whole seconds.
@@ -338,23 +268,18 @@ mod tests {
         .into_iter()
         .collect();
         let mut found = HashMap::new();
-        walk_session_files(root.path(), &wanted, None, 0, &mut found);
+        walk_session_mtimes(root.path(), &wanted, None, 0, &mut found);
 
         assert!(
             found
                 .get("rollout-2026-11-04T21-55-15-abc")
-                .is_some_and(|info| info.mtime_ms > 0
-                    && info.mtime_ms % 1_000 == 0
-                    && info.transcript_path.is_some())
+                .is_some_and(|&ms| ms > 0 && ms % 1_000 == 0)
         );
-        assert!(found.get("session-uuid-123").is_some_and(|info| {
-            info.mtime_ms > 0
-                && info.mtime_ms % 1_000 == 0
-                && info
-                    .transcript_path
-                    .as_ref()
-                    .is_some_and(|(_, p)| p.ends_with("transcript.jsonl"))
-        }));
+        assert!(
+            found
+                .get("session-uuid-123")
+                .is_some_and(|&ms| ms > 0 && ms % 1_000 == 0)
+        );
         assert!(!found.contains_key("only-sidecar-id"));
     }
 }

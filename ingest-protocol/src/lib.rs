@@ -33,8 +33,15 @@ pub struct ChatTotal {
     pub message_count: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_at_ms: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub activity: Option<String>,
+}
+
+/// Ephemeral live status reported by a collector for one actively changing chat session.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct LiveActivity {
+    pub client: String,
+    pub session_id: String,
+    pub status: String,
+    pub updated_at_ms: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
@@ -50,8 +57,6 @@ pub enum Event {
         observed_at_ms: i64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source_at_ms: Option<i64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        activity: Option<String>,
         session_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         account: Option<AccountRef>,

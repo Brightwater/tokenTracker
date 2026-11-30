@@ -11,20 +11,26 @@ use axum::{
     routing::{get, post},
 };
 use sqlx::SqlitePool;
+use token_tracker_protocol::LiveActivity;
 
-/// Shared application state carrying the SQLite pool and live collector heartbeat timestamps.
+/// Live activity entries older than this window expire automatically from memory.
+const LIVE_ACTIVITY_TTL_MS: i64 = 5 * 60 * 1000;
+
+/// Shared application state carrying the SQLite pool, collector heartbeats, and ephemeral live chat activity.
 #[derive(Clone)]
 pub struct AppState {
     pub pool: SqlitePool,
     collector_seen: Arc<RwLock<HashMap<String, i64>>>,
+    live_activities: Arc<RwLock<HashMap<String, Vec<LiveActivity>>>>,
 }
 
 impl AppState {
-    /// Creates application state for a database pool with an empty heartbeat table.
+    /// Creates application state for a database pool with empty heartbeat and live activity tables.
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
             collector_seen: Arc::new(RwLock::new(HashMap::new())),
+            live_activities: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -45,6 +51,42 @@ impl AppState {
             .read()
             .map(|seen| seen.clone())
             .unwrap_or_default()
+    }
+
+    /// Replaces one collector's ephemeral live activity list and refreshes its heartbeat.
+    pub fn update_collector_activities(&self, collector_id: &str, activities: Vec<LiveActivity>) {
+        self.record_collector_seen(collector_id);
+        if let Ok(mut map) = self.live_activities.write() {
+            if activities.is_empty() {
+                map.remove(collector_id);
+            } else {
+                map.insert(collector_id.to_owned(), activities);
+            }
+        }
+    }
+
+    /// Returns non-expired live activities keyed by `(collector_id, session_id)`.
+    pub fn live_activities_snapshot(
+        &self,
+        now_ms: i64,
+    ) -> HashMap<(String, String), (String, i64)> {
+        let mut active = HashMap::new();
+        let Ok(map) = self.live_activities.read() else {
+            return active;
+        };
+        for (collector_id, items) in map.iter() {
+            for item in items {
+                if item.updated_at_ms > 0
+                    && now_ms.saturating_sub(item.updated_at_ms) <= LIVE_ACTIVITY_TTL_MS
+                {
+                    active.insert(
+                        (collector_id.clone(), item.session_id.clone()),
+                        (item.status.clone(), item.updated_at_ms),
+                    );
+                }
+            }
+        }
+        active
     }
 }
 
@@ -68,6 +110,10 @@ pub fn router(pool: SqlitePool) -> Router {
             get(crate::ingest::checkpoint),
         )
         .route("/v2/collectors/{id}/events", post(crate::ingest::append))
+        .route(
+            "/v2/collectors/{id}/activity",
+            post(crate::ingest::update_activity),
+        )
         .with_state(state)
 }
 

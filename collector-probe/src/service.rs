@@ -1,4 +1,5 @@
-use crate::{Result, config, quota, tokscale, watcher};
+use crate::{Result, activity, config, quota, tokscale, watcher};
+use chrono::Utc;
 use reqwest::blocking::Client;
 use std::{
     env,
@@ -13,12 +14,15 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use token_tracker_protocol::{Batch, Checkpoint, Event, MAX_BATCH, Resume};
+use token_tracker_protocol::{Batch, Checkpoint, Event, LiveActivity, MAX_BATCH, Resume};
 use tokscale_core::BucketTimezone;
 use tracing::{info, warn};
 
 const RETRY: Duration = Duration::from_secs(10);
 const IDLE_POLL: Duration = Duration::from_secs(60);
+const ACTIVE_POLL: Duration = Duration::from_secs(15);
+const ACTIVITY_COALESCE: Duration = Duration::from_millis(250);
+const SYNC_DEBOUNCE_REMAINDER: Duration = Duration::from_millis(1750);
 const QUOTA_INTERVAL: Duration = Duration::from_secs(60);
 const MAX_BATCH_BYTES: usize = 1024 * 1024;
 
@@ -113,9 +117,11 @@ fn connected(client: &Client, id: &str, endpoint: &str, continuous: bool) -> Res
     let mut quota_due = Instant::now();
     let mut quota_pending = true;
     let mut sync_completed_days = true;
+    let mut last_activities: Vec<LiveActivity> = Vec::new();
 
     loop {
         let day = timezone.today();
+        push_live_activity(client, endpoint, &sources, &mut last_activities);
         let mut sequence = sync(client, endpoint, &remote, sync_completed_days)?;
         sync_completed_days = false;
         quota_pending |= sequence != remote.last_committed_sequence;
@@ -126,19 +132,29 @@ fn connected(client: &Client, id: &str, endpoint: &str, continuous: bool) -> Res
                 quota_due = Instant::now() + QUOTA_INTERVAL;
                 quota_pending = false;
             }
-            let wait = if quota_pending {
-                IDLE_POLL.min(quota_due.saturating_duration_since(Instant::now()))
-            } else {
+            let base_wait = if last_activities.is_empty() {
                 IDLE_POLL
+            } else {
+                ACTIVE_POLL
+            };
+            let wait = if quota_pending {
+                base_wait.min(quota_due.saturating_duration_since(Instant::now()))
+            } else {
+                base_wait
             };
             if events.recv_timeout(wait).is_ok() {
-                thread::sleep(Duration::from_secs(2));
+                // Push ephemeral live status quickly (~250ms) before waiting for the heavier token scan.
+                thread::sleep(ACTIVITY_COALESCE);
+                push_live_activity(client, endpoint, &sources, &mut last_activities);
+                thread::sleep(SYNC_DEBOUNCE_REMAINDER);
                 let _ = events.try_recv();
+                push_live_activity(client, endpoint, &sources, &mut last_activities);
                 if endpoint_changed(id, endpoint) {
                     return Ok(());
                 }
                 break;
             }
+            push_live_activity(client, endpoint, &sources, &mut last_activities);
             if endpoint_changed(id, endpoint) {
                 return Ok(());
             }
@@ -159,6 +175,31 @@ fn connected(client: &Client, id: &str, endpoint: &str, continuous: bool) -> Res
         remote = poll(client, endpoint)?;
         if refresh.swap(false, Ordering::Relaxed) {
             _watcher = watcher::subscribe(&sources, wake.clone(), refresh.clone())?;
+        }
+    }
+}
+
+/// Pushes ephemeral live chat statuses in-process whenever active transcripts change.
+fn push_live_activity(
+    client: &Client,
+    endpoint: &str,
+    sources: &watcher::Sources,
+    last_sent: &mut Vec<LiveActivity>,
+) {
+    let now_ms = Utc::now().timestamp_millis();
+    let next = activity::scan_active_sessions(sources.client_roots(), now_ms);
+    if next == *last_sent {
+        return;
+    }
+    match client
+        .post(format!("{endpoint}/activity"))
+        .json(&next)
+        .send()
+        .and_then(|response| response.error_for_status())
+    {
+        Ok(_) => *last_sent = next,
+        Err(error) => {
+            warn!(error = %error, "live activity update failed");
         }
     }
 }

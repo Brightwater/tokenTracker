@@ -3,7 +3,7 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use token_tracker_protocol::{Batch, Checkpoint, Event, MAX_BATCH, Resume};
+use token_tracker_protocol::{Batch, Checkpoint, Event, LiveActivity, MAX_BATCH, Resume};
 use tracing::error;
 
 use crate::{
@@ -96,4 +96,14 @@ pub async fn append(
                 AppendError::Database(err) => database_error(err),
             })?;
     Ok(Json(checkpoint))
+}
+
+/// Updates a collector's ephemeral in-memory live chat activities without writing to SQLite.
+pub async fn update_activity(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(activities): Json<Vec<LiveActivity>>,
+) -> StatusCode {
+    state.update_collector_activities(&id, activities);
+    StatusCode::NO_CONTENT
 }

@@ -5,16 +5,146 @@ mod gemini;
 mod opencode;
 
 use std::{
-    fs::File,
+    collections::HashMap,
+    fs::{self, File},
     io::{Read, Seek, SeekFrom},
-    path::Path,
+    path::{Path, PathBuf},
+    time::UNIX_EPOCH,
 };
+use token_tracker_protocol::LiveActivity;
 
 /// Only tail transcripts modified within this window so historical sessions cost zero file I/O.
 pub const ACTIVE_TAIL_WINDOW_MS: i64 = 5 * 60 * 1000;
 
 /// Maximum bytes read from the end of a JSONL transcript when detecting live activity.
 const MAX_TAIL_BYTES: u64 = 32 * 1024;
+
+/// Scans configured client roots for transcripts modified within the live window and extracts their status.
+pub fn scan_active_sessions(client_roots: &[(String, PathBuf)], now_ms: i64) -> Vec<LiveActivity> {
+    let cutoff_ms = now_ms - ACTIVE_TAIL_WINDOW_MS;
+    let mut best_by_session: HashMap<String, (String, i64, PathBuf)> = HashMap::new();
+
+    for (client, root) in client_roots {
+        if root.is_dir() {
+            walk_recent_transcripts(client, root, cutoff_ms, 0, &mut best_by_session);
+        }
+    }
+
+    let mut activities: Vec<LiveActivity> = best_by_session
+        .into_iter()
+        .filter_map(|(session_id, (client, mtime_ms, path))| {
+            let status = detect(&client, &path)?;
+            Some(LiveActivity {
+                client,
+                session_id,
+                status,
+                updated_at_ms: mtime_ms,
+            })
+        })
+        .collect();
+    activities.sort_by(|a, b| a.session_id.cmp(&b.session_id));
+    activities
+}
+
+/// Recursively finds JSON/JSONL transcript files modified at or after `cutoff_ms`.
+fn walk_recent_transcripts(
+    client: &str,
+    dir: &Path,
+    cutoff_ms: i64,
+    depth: usize,
+    found: &mut HashMap<String, (String, i64, PathBuf)>,
+) {
+    const MAX_DEPTH: usize = 8;
+    if depth > MAX_DEPTH {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if file_type.is_dir() {
+            walk_recent_transcripts(client, &path, cutoff_ms, depth + 1, found);
+        } else if file_type.is_file() && is_transcript_file(&path) {
+            let Some(mtime_ms) = file_mtime_ms(&path) else {
+                continue;
+            };
+            if mtime_ms < cutoff_ms {
+                continue;
+            }
+            let Some(session_id) = session_id_from_path(client, &path) else {
+                continue;
+            };
+            found
+                .entry(session_id)
+                .and_modify(|cur| {
+                    if mtime_ms > cur.1 {
+                        *cur = (client.to_owned(), mtime_ms, path.clone());
+                    }
+                })
+                .or_insert_with(|| (client.to_owned(), mtime_ms, path));
+        }
+    }
+}
+
+/// Infers a session identifier from a transcript file path using each CLI's directory layout.
+fn session_id_from_path(client: &str, path: &Path) -> Option<String> {
+    let lower = client.to_ascii_lowercase();
+    if lower.contains("antigravity") {
+        let parts: Vec<&str> = path
+            .components()
+            .filter_map(|c| c.as_os_str().to_str())
+            .collect();
+        for window in parts.windows(2) {
+            if window[0] == "brain" && !window[1].is_empty() {
+                return Some(window[1].to_owned());
+            }
+        }
+        return None;
+    }
+    if lower.contains("opencode")
+        && let Some(parent) = path
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+        && !matches!(parent, "message" | "part" | "session" | "storage")
+    {
+        return Some(parent.to_owned());
+    }
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+/// Returns true for compact JSON/JSONL transcript files eligible for live activity tailing.
+fn is_transcript_file(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    if name == "transcript_full.jsonl"
+        || name.ends_with("-shm")
+        || name.ends_with("-wal")
+        || name.ends_with("-journal")
+        || name.ends_with(".lock")
+    {
+        return false;
+    }
+    matches!(
+        path.extension().and_then(|e| e.to_str()),
+        Some("jsonl" | "json")
+    )
+}
+
+/// Reads a file's modification time as UTC Unix milliseconds truncated to whole seconds.
+fn file_mtime_ms(path: &Path) -> Option<i64> {
+    let modified = fs::metadata(path).ok()?.modified().ok()?;
+    let secs = modified.duration_since(UNIX_EPOCH).ok()?.as_secs();
+    i64::try_from(secs).ok().map(|s| s * 1_000)
+}
 
 /// Detects a concise, privacy-safe live activity label from the tail of one active session transcript.
 pub fn detect(client: &str, path: &Path) -> Option<String> {

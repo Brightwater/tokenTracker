@@ -31,8 +31,13 @@ pub async fn get(
 ) -> Result<Response, StatusCode> {
     let now_ms = current_time_ms();
     let seen = state.collector_seen_snapshot();
-    let online_tag = online_fingerprint(&seen, now_ms);
-    let cached_revision = parse_etag_revision(&headers, &online_tag);
+    let live = state.live_activities_snapshot(now_ms);
+    let state_tag = format!(
+        "{}|{}",
+        online_fingerprint(&seen, now_ms),
+        live_fingerprint(&live),
+    );
+    let cached_revision = parse_etag_revision(&headers, &state_tag);
 
     let snapshot = dashboard::load_snapshot(&state.pool, cached_revision)
         .await
@@ -50,8 +55,8 @@ pub async fn get(
     match snapshot {
         Snapshot::NotModified => Ok(StatusCode::NOT_MODIFIED.into_response()),
         Snapshot::Data(data) => {
-            let etag = format!("\"{}-{}\"", data.revision, online_tag);
-            let payload = build_dashboard(*data, &seen, now_ms);
+            let etag = format!("\"{}-{}\"", data.revision, state_tag);
+            let payload = build_dashboard(*data, &seen, &live, now_ms);
             Ok(([(header::ETAG, etag)], Json(payload)).into_response())
         }
     }
@@ -68,8 +73,18 @@ fn online_fingerprint(seen: &HashMap<String, i64>, now_ms: i64) -> String {
     online.join(",")
 }
 
-/// Extracts the integer revision from an `If-None-Match` header only when the online tag still matches.
-fn parse_etag_revision(headers: &HeaderMap, expected_online_tag: &str) -> Option<i64> {
+/// Builds a deterministic tag of active live chat statuses so activity changes and TTL expirations bust ETags.
+fn live_fingerprint(live: &HashMap<(String, String), (String, i64)>) -> String {
+    let mut entries: Vec<String> = live
+        .iter()
+        .map(|((collector, session), (status, ts))| format!("{collector}:{session}:{status}:{ts}"))
+        .collect();
+    entries.sort_unstable();
+    entries.join(";")
+}
+
+/// Extracts the integer revision from an `If-None-Match` header only when the state tag still matches.
+fn parse_etag_revision(headers: &HeaderMap, expected_state_tag: &str) -> Option<i64> {
     let raw = headers
         .get(header::IF_NONE_MATCH)?
         .to_str()
@@ -77,7 +92,7 @@ fn parse_etag_revision(headers: &HeaderMap, expected_online_tag: &str) -> Option
         .strip_prefix('"')?
         .strip_suffix('"')?;
     let (rev, tag) = raw.split_once('-')?;
-    if tag != expected_online_tag {
+    if tag != expected_state_tag {
         return None;
     }
     rev.parse().ok()
@@ -91,10 +106,22 @@ fn current_time_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Formats raw snapshot rows into the public dashboard payload, applying centralized API pricing.
-fn build_dashboard(mut data: SnapshotData, seen: &HashMap<String, i64>, now_ms: i64) -> Dashboard {
+/// Formats raw snapshot rows into the public dashboard payload, applying centralized API pricing and live activity.
+fn build_dashboard(
+    mut data: SnapshotData,
+    seen: &HashMap<String, i64>,
+    live: &HashMap<(String, String), (String, i64)>,
+    now_ms: i64,
+) -> Dashboard {
     let catalog = PriceCatalog::from_rows(data.prices);
     for chat in &mut data.chats {
+        if let Some(session) = chat.chat.session.as_deref()
+            && let Some((status, updated_at_ms)) =
+                live.get(&(chat.chat.collector.clone(), session.to_owned()))
+        {
+            chat.activity = Some(status.clone());
+            chat.last_active_at_ms = chat.last_active_at_ms.max(*updated_at_ms);
+        }
         if let Some(cost) =
             catalog.calculate_cost(&chat.model, chat.provider.as_deref(), chat.tokens)
         {

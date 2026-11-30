@@ -440,3 +440,73 @@ async fn dashboard_reports_chat_recency_daily_usd_and_collector_statuses() {
     assert_eq!(online.chats, 3);
     assert_eq!(offline.chats, 1);
 }
+
+/// Checks that ephemeral live activity updates merge into dashboard chats and bust ETags without writing to SQLite.
+#[tokio::test]
+async fn in_memory_live_activity_merges_and_busts_etag() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = database::connect(&temp.path().join("live.db"))
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO collectors VALUES ('desktop', 1);
+        INSERT INTO chat_usage_readings
+            (collector_id, sequence_number, observed_at_ms, source_at_ms, client, session_id, model,
+             input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, message_count)
+        VALUES
+            ('desktop', 1, (unixepoch() - 60) * 1000, (unixepoch() - 60) * 1000, 'antigravity-cli', 'sess-1', 'claude-sonnet-4-6',
+             100, 20, 0, 0, 0, 1);",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let app_state = AppState::new(db.clone());
+    let first = dashboard::get(State(app_state.clone()), HeaderMap::new())
+        .await
+        .unwrap();
+    let first_etag = first.headers()[header::ETAG].clone();
+
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    app_state.update_collector_activities(
+        "desktop",
+        vec![token_tracker_protocol::LiveActivity {
+            client: "antigravity".into(),
+            session_id: "sess-1".into(),
+            status: "Editing overview.slint".into(),
+            updated_at_ms: now_ms,
+        }],
+    );
+
+    let mut headers = HeaderMap::new();
+    headers.insert(header::IF_NONE_MATCH, first_etag);
+    let second = dashboard::get(State(app_state.clone()), headers)
+        .await
+        .unwrap();
+    assert_eq!(second.status(), StatusCode::OK);
+    let second_etag = second.headers()[header::ETAG].clone();
+    let bytes = to_bytes(second.into_body(), 100_000).await.unwrap();
+    let data: Dashboard = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(data.chats.len(), 1);
+    assert_eq!(
+        data.chats[0].activity.as_deref(),
+        Some("Editing overview.slint")
+    );
+    assert!(data.chats[0].last_active_at_ms >= now_ms);
+
+    // Repeating the request with the updated ETag returns 304 Not Modified.
+    let mut cached = HeaderMap::new();
+    cached.insert(header::IF_NONE_MATCH, second_etag);
+    let third = dashboard::get(State(app_state), cached).await.unwrap();
+    assert_eq!(third.status(), StatusCode::NOT_MODIFIED);
+
+    // Confirm zero extra rows were written to SQLite.
+    let row_count: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_usage_readings")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(row_count, 1);
+}

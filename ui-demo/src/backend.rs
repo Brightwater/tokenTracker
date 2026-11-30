@@ -56,7 +56,7 @@ pub fn poll(
             return;
         }
 
-        match changes.recv_timeout(Duration::from_secs(5)) {
+        match changes.recv_timeout(Duration::from_secs(2)) {
             Ok(next) => {
                 base = changes.try_iter().last().unwrap_or(next);
                 etag.clear();

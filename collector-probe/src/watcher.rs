@@ -17,6 +17,7 @@ use tracing::warn;
 
 pub struct Sources {
     roots: Vec<PathBuf>,
+    client_roots: Vec<(String, PathBuf)>,
     opencode: PathBuf,
 }
 
@@ -25,6 +26,11 @@ impl Sources {
     pub fn roots(&self) -> &[PathBuf] {
         &self.roots
     }
+
+    /// Returns `(client_name, root_dir)` pairs used to scan active session transcripts.
+    pub fn client_roots(&self) -> &[(String, PathBuf)] {
+        &self.client_roots
+    }
 }
 
 /// Resolves source directories using the same home and client settings as the report scanner.
@@ -32,24 +38,35 @@ pub fn sources(settings: &ScannerSettings) -> Result<Sources> {
     let home = tokscale_core::paths::home_dir().ok_or("cannot locate home directory")?;
     let home = home.to_str().ok_or("home path is not UTF-8")?;
     let enabled: HashSet<_> = ClientId::iter().collect();
-    let mut roots: Vec<PathBuf> = enabled
+    let mut client_roots: Vec<(String, PathBuf)> = enabled
         .iter()
-        .map(|id| id.data().resolve_path(home).into())
+        .map(|id| (id.as_str().to_owned(), id.data().resolve_path(home).into()))
         .collect();
-    roots.extend(
+    client_roots.extend(
         built_in_extra_scan_paths_for(home, &enabled, true)
             .into_iter()
-            .map(|(_, p)| p),
+            .map(|(id, p)| (id.as_str().to_owned(), p)),
     );
-    roots.extend(
+    client_roots.extend(
         extra_scan_paths_for(settings, &enabled)
             .into_iter()
-            .map(|(_, p)| p),
+            .map(|(id, p)| (id.as_str().to_owned(), p)),
     );
-    roots.extend_from_slice(&settings.opencode_db_paths);
+    client_roots.extend(
+        settings
+            .opencode_db_paths
+            .iter()
+            .cloned()
+            .map(|p| (ClientId::OpenCode.as_str().to_owned(), p)),
+    );
+    client_roots.retain(|(_, root)| root.is_absolute());
+    let roots: Vec<PathBuf> = client_roots.iter().map(|(_, p)| p.clone()).collect();
     let opencode = PathBuf::from(ClientId::OpenCode.data().root.resolve(home)).join("opencode");
-    roots.retain(|root| root.is_absolute());
-    Ok(Sources { roots, opencode })
+    Ok(Sources {
+        roots,
+        client_roots,
+        opencode,
+    })
 }
 
 /// Watches installed sources recursively and missing roots via their nearest existing parent.

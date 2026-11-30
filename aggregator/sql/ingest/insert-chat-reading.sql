@@ -3,7 +3,6 @@ INSERT INTO chat_usage_readings (
     sequence_number,
     observed_at_ms,
     source_at_ms,
-    activity,
     session_id,
     client,
     model,
@@ -17,4 +16,4 @@ INSERT INTO chat_usage_readings (
     message_count,
     estimated_cost_usd
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

@@ -372,21 +372,27 @@ impl State {
             } else {
                 "LIVE".into()
             };
+            let extra = if live_count > 1 {
+                format!(" · +{} more active", live_count - 1)
+            } else {
+                String::new()
+            };
             let (value, subtitle) = match active.activity {
                 Some(status) => (
                     status.to_owned(),
                     format!(
-                        "{} · {} · {}",
-                        active.id.client, active.models, active.id.collector
+                        "{} · {} · {}{}",
+                        active.id.client, active.models, active.id.collector, extra
                     ),
                 ),
                 None => (
                     active.id.client.clone(),
                     format!(
-                        "{} · {} · {}",
+                        "{} · {} · {}{}",
                         active.models,
                         compact(active.tokens.total()),
-                        active.id.collector
+                        active.id.collector,
+                        extra
                     ),
                 ),
             };
@@ -647,9 +653,12 @@ fn build_recent_chats(
     grouped_chats: &[GroupedChat<'_>],
     now: DateTime<Utc>,
 ) -> (Vec<ChatId>, Vec<RecentChatRow>) {
+    let now_ms = now.timestamp_millis();
     let mut ids = Vec::new();
     let mut rows = Vec::new();
     for (idx, chat) in grouped_chats.iter().take(5).enumerate() {
+        let is_live =
+            chat.last_active_at_ms > 0 && now_ms - chat.last_active_at_ms <= ACTIVE_CHAT_WINDOW_MS;
         ids.push(chat.id.clone());
         rows.push(RecentChatRow {
             title: chat_name(chat.id).into(),
@@ -659,6 +668,12 @@ fn build_recent_chats(
             )
             .into(),
             last_active: relative_time(chat.last_active_at_ms, now).into(),
+            activity: if is_live {
+                chat.activity.unwrap_or("").into()
+            } else {
+                "".into()
+            },
+            is_live,
             tokens: compact(chat.tokens.total()).into(),
             usd: format_usd(chat.usd).into(),
             chat_index: idx as i32,
