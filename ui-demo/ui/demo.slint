@@ -48,6 +48,9 @@ export component DemoWindow inherits Window {
     in property <string> quota-remaining;
     in property <string> quota-used;
     in property <string> quota-sampled;
+    in property <string> quota-value;
+    in property <string> quota-value-note;
+    in property <bool> quota-value-warn;
     in property <[Entry]> entries;
     in property <[Limit]> limits;
     in property <[Bar]> bars;
@@ -221,6 +224,18 @@ export component DemoWindow inherits Window {
                             name: root.quota-mode ? "NEXT RESET" : "CACHED INPUT";
                             value: root.quota-mode ? root.quota-reset : root.cache;
                             note: root.quota-mode ? "Local time" : root.cache-note;
+                        }
+
+                        if root.quota-mode : Rectangle {
+                            width: 1px;
+                            background: Palette.line;
+                        }
+
+                        if root.quota-mode : Metric {
+                            name: "EST. SUB VALUE";
+                            value: root.quota-value;
+                            note: root.quota-value-note;
+                            ink: root.quota-value-warn ? Palette.apricot : Palette.mint;
                         }
                     }
                 }

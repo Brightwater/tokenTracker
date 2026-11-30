@@ -1,22 +1,19 @@
 use crate::Result;
 use chrono::{DateTime, Utc};
 use reqwest::blocking::Client;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     env, fs,
-    io::ErrorKind,
+    io::{self, ErrorKind, Read, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
 use token_tracker_protocol::{QuotaReading, Window};
-use tracing::warn;
+use tracing::debug;
 
 const CODEX_USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
 const CLAUDE_USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
-const GOOGLE_LOAD_ASSIST_URL: &str =
-    "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist";
-const GOOGLE_QUOTA_URL: &str = "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota";
 
 const FIVE_HOUR_MINUTES: i64 = 5 * 60;
 const WEEK_MINUTES: i64 = 7 * 24 * 60;
@@ -29,17 +26,17 @@ pub fn fetch_all(client: &Client) -> Vec<QuotaReading> {
     match fetch_codex(client, now_ms) {
         Ok(Some(reading)) => readings.push(reading),
         Ok(None) => {}
-        Err(err) => warn!(provider = "codex", error = %err, "skipping quota sample"),
+        Err(err) => debug!(provider = "codex", error = %err, "skipping quota sample"),
     }
 
     match fetch_claude(client, now_ms) {
         Ok(mut batch) => readings.append(&mut batch),
-        Err(err) => warn!(provider = "anthropic", error = %err, "skipping quota sample"),
+        Err(err) => debug!(provider = "anthropic", error = %err, "skipping quota sample"),
     }
 
-    match fetch_google(client, now_ms) {
+    match fetch_antigravity(now_ms) {
         Ok(mut batch) => readings.append(&mut batch),
-        Err(err) => warn!(provider = "google", error = %err, "skipping quota sample"),
+        Err(err) => debug!(provider = "antigravity", error = %err, "skipping quota sample"),
     }
 
     readings
@@ -304,129 +301,186 @@ fn claude_window(raw: ClaudeWindow, name: &str, minutes: i64) -> Option<Window> 
 }
 
 #[derive(Deserialize)]
-struct GoogleOAuthFile {
-    access_token: Option<String>,
-    expiry_date: Option<i64>,
-}
-
-#[derive(Deserialize)]
-struct GoogleLoadAssistResponse {
-    #[serde(rename = "cloudaicompanionProject")]
-    project: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct GoogleQuotaResponse {
+struct AgyStatuslinePayload {
+    email: Option<String>,
+    session_id: Option<String>,
+    model: Option<AgyStatuslineModel>,
     #[serde(default)]
-    buckets: Vec<GoogleQuotaBucket>,
+    quota: BTreeMap<String, AgyQuotaBucket>,
 }
 
 #[derive(Deserialize)]
-struct GoogleQuotaBucket {
-    #[serde(rename = "modelId")]
-    model_id: Option<String>,
-    #[serde(rename = "remainingFraction")]
-    remaining_fraction: Option<f64>,
-    #[serde(rename = "resetTime")]
-    reset_time: Option<String>,
+struct AgyStatuslineModel {
+    display_name: Option<String>,
+    id: Option<String>,
 }
 
-/// Reads local Gemini CLI / Google OAuth credentials and fetches Code Assist quota buckets.
-fn fetch_google(client: &Client, now_ms: i64) -> Result<Vec<QuotaReading>> {
-    let Some(path) = google_oauth_path() else {
+#[derive(Deserialize)]
+struct AgyQuotaBucket {
+    remaining_fraction: Option<f64>,
+    reset_time: Option<String>,
+    reset_in_seconds: Option<i64>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct CachedAgyQuota {
+    recorded_at_ms: i64,
+    readings: Vec<QuotaReading>,
+}
+
+/// Handles `collector-probe agy-statusline` by caching Antigravity quota JSON from stdin and printing a short statusline.
+pub fn run_agy_statusline() -> Result<()> {
+    let mut input = String::new();
+    io::stdin().read_to_string(&mut input)?;
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+
+    let payload: AgyStatuslinePayload = serde_json::from_str(trimmed)?;
+    let now_ms = Utc::now().timestamp_millis();
+    let readings = parse_agy_statusline(&payload, now_ms);
+    let line = format_agy_statusline(&payload, &readings);
+
+    if !readings.is_empty()
+        && let Some(path) = agy_quota_cache_path()
+    {
+        write_agy_cache(
+            &path,
+            &CachedAgyQuota {
+                recorded_at_ms: now_ms,
+                readings,
+            },
+        )?;
+    }
+
+    println!("{line}");
+    Ok(())
+}
+
+/// Reads the latest Antigravity quota snapshot cached by the `agy-statusline` hook.
+fn fetch_antigravity(now_ms: i64) -> Result<Vec<QuotaReading>> {
+    let Some(path) = agy_quota_cache_path() else {
         return Ok(Vec::new());
     };
     let Some(content) = read_optional_file(&path)? else {
         return Ok(Vec::new());
     };
-    let creds: GoogleOAuthFile = serde_json::from_str(&content)?;
-    if creds.expiry_date.is_some_and(|exp| exp <= now_ms) {
-        return Err("Google OAuth token is expired".into());
+    let mut cached: CachedAgyQuota = serde_json::from_str(&content)?;
+    for reading in &mut cached.readings {
+        reading.observed_at_ms = now_ms;
     }
-    let Some(token) = creds.access_token.filter(|value| !value.is_empty()) else {
-        return Ok(Vec::new());
-    };
-
-    let project = resolve_google_project(client, &token);
-    let body = match project {
-        Some(project) => serde_json::json!({ "project": project }),
-        None => serde_json::json!({}),
-    };
-
-    let response: GoogleQuotaResponse = client
-        .post(GOOGLE_QUOTA_URL)
-        .bearer_auth(&token)
-        .json(&body)
-        .send()?
-        .error_for_status()?
-        .json()?;
-
-    Ok(parse_google_quota(response, now_ms))
+    Ok(cached.readings)
 }
 
-/// Resolves the Google Code Assist project ID from `GOOGLE_CLOUD_PROJECT` or `loadCodeAssist`.
-fn resolve_google_project(client: &Client, token: &str) -> Option<String> {
-    if let Ok(project) = env::var("GOOGLE_CLOUD_PROJECT")
-        && !project.trim().is_empty()
-    {
-        return Some(project);
-    }
-    let body = serde_json::json!({
-        "metadata": {
-            "ideType": "IDE_UNSPECIFIED",
-            "platform": "PLATFORM_UNSPECIFIED",
-            "pluginType": "GEMINI"
-        }
-    });
-    client
-        .post(GOOGLE_LOAD_ASSIST_URL)
-        .bearer_auth(token)
-        .json(&body)
-        .send()
-        .ok()?
-        .error_for_status()
-        .ok()?
-        .json::<GoogleLoadAssistResponse>()
-        .ok()?
-        .project
-        .filter(|value| !value.is_empty())
-}
+/// Converts an Antigravity CLI `/statusline` JSON payload into normalized `QuotaReading`s.
+fn parse_agy_statusline(payload: &AgyStatuslinePayload, now_ms: i64) -> Vec<QuotaReading> {
+    let mut by_pool: BTreeMap<Option<String>, Vec<Window>> = BTreeMap::new();
 
-/// Converts Google Code Assist quota buckets into per-model `QuotaReading`s.
-fn parse_google_quota(response: GoogleQuotaResponse, now_ms: i64) -> Vec<QuotaReading> {
-    let mut by_model: BTreeMap<Option<String>, Window> = BTreeMap::new();
-    for bucket in response.buckets {
+    for (key, bucket) in &payload.quota {
         let Some(remaining) = bucket.remaining_fraction else {
             continue;
         };
         if !remaining.is_finite() || !(0.0..=1.0).contains(&remaining) {
             continue;
         }
-        let used_percent = ((1.0 - remaining) * 100.0).clamp(0.0, 100.0);
-        let resets_at_ms = bucket.reset_time.as_deref().and_then(parse_rfc3339_ms);
-        let limit_id = bucket.model_id.filter(|value| !value.is_empty());
 
-        by_model.entry(limit_id).or_insert(Window {
-            name: "quota".into(),
-            minutes: None,
-            resets_at_ms,
-            used_percent,
-        });
+        let used_percent = ((1.0 - remaining) * 100.0).clamp(0.0, 100.0);
+        let resets_at_ms = bucket
+            .reset_time
+            .as_deref()
+            .and_then(parse_rfc3339_ms)
+            .or_else(|| {
+                bucket
+                    .reset_in_seconds
+                    .filter(|secs| *secs > 0)
+                    .and_then(|secs| secs.checked_mul(1000))
+                    .and_then(|ms| now_ms.checked_add(ms))
+            });
+
+        let (pool_id, window_name, minutes) = classify_agy_bucket(key, payload.email.as_deref());
+        let entry = by_pool.entry(pool_id).or_default();
+        if !entry.iter().any(|existing| existing.name == window_name) {
+            entry.push(Window {
+                name: window_name,
+                minutes,
+                resets_at_ms,
+                used_percent,
+            });
+        }
     }
 
-    by_model
+    by_pool
         .into_iter()
-        .map(|(limit_id, window)| QuotaReading {
+        .filter(|(_, windows)| !windows.is_empty())
+        .map(|(provider_account_id, windows)| QuotaReading {
             observed_at_ms: now_ms,
             source_at_ms: now_ms,
-            provider: "google".into(),
-            provider_account_id: None,
-            client: Some("gemini-cli".into()),
-            session_id: None,
-            limit_id,
-            windows: vec![window],
+            provider: "Antigravity".into(),
+            provider_account_id,
+            client: Some("antigravity-cli".into()),
+            session_id: payload.session_id.clone(),
+            limit_id: None,
+            windows,
         })
         .collect()
+}
+
+/// Maps an Antigravity statusline bucket key (e.g. `gemini-weekly`, `claude-5h`) to its pool and window metadata.
+fn classify_agy_bucket(key: &str, email: Option<&str>) -> (Option<String>, String, Option<i64>) {
+    let lower = key.to_ascii_lowercase();
+    let pool = if lower.contains("gemini") {
+        Some("gemini-models".to_owned())
+    } else if lower.contains("claude") || lower.contains("gpt") {
+        Some("claude-and-gpt-models".to_owned())
+    } else {
+        email
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_owned)
+    };
+
+    let (window_name, minutes) = if lower.contains("weekly") || lower.contains("7d") {
+        ("weekly".to_owned(), Some(WEEK_MINUTES))
+    } else if lower.contains("5h") {
+        ("5h".to_owned(), Some(FIVE_HOUR_MINUTES))
+    } else {
+        (key.to_owned(), None)
+    };
+
+    (pool, window_name, minutes)
+}
+
+/// Formats a compact one-line status bar string for Antigravity CLI's TUI.
+fn format_agy_statusline(payload: &AgyStatuslinePayload, readings: &[QuotaReading]) -> String {
+    let mut parts = Vec::new();
+    if let Some(model) = payload.model.as_ref().and_then(|m| {
+        m.display_name
+            .as_deref()
+            .or(m.id.as_deref())
+            .filter(|value| !value.is_empty())
+    }) {
+        parts.push(model.to_owned());
+    }
+    for reading in readings {
+        for window in &reading.windows {
+            let remaining = (100.0 - window.used_percent).clamp(0.0, 100.0);
+            parts.push(format!("{}: {:.0}% left", window.name, remaining));
+        }
+    }
+    parts.join(" | ")
+}
+
+/// Atomically writes the cached Antigravity quota snapshot to disk.
+fn write_agy_cache(path: &Path, cached: &CachedAgyQuota) -> Result<()> {
+    let dir = path
+        .parent()
+        .ok_or("invalid Antigravity cache path without parent directory")?;
+    fs::create_dir_all(dir)?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer(&mut temp, cached)?;
+    writeln!(temp)?;
+    temp.persist(path).map_err(|err| err.error)?;
+    Ok(())
 }
 
 /// Parses an RFC3339 timestamp string into Unix milliseconds.
@@ -465,21 +519,16 @@ fn claude_credentials_path() -> Option<PathBuf> {
     dirs::home_dir().map(|home| home.join(".claude").join(".credentials.json"))
 }
 
-/// Locates Gemini CLI's `oauth_creds.json` under `GEMINI_CLI_HOME` or `~/.gemini`.
-fn google_oauth_path() -> Option<PathBuf> {
-    if let Ok(dir) = env::var("GEMINI_CLI_HOME")
-        && !dir.trim().is_empty()
-    {
-        return Some(PathBuf::from(dir).join("oauth_creds.json"));
-    }
-    dirs::home_dir().map(|home| home.join(".gemini").join("oauth_creds.json"))
+/// Locates the cached Antigravity statusline quota file in the user's platform config directory.
+fn agy_quota_cache_path() -> Option<PathBuf> {
+    dirs::config_dir().map(|dir| dir.join("token-tracker").join("agy-quota.json"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        ClaudeUsageResponse, CodexUsageResponse, GoogleQuotaResponse, parse_claude_usage,
-        parse_codex_usage, parse_google_quota,
+        AgyStatuslinePayload, CachedAgyQuota, ClaudeUsageResponse, CodexUsageResponse,
+        parse_agy_statusline, parse_claude_usage, parse_codex_usage, write_agy_cache,
     };
     use serde_json::json;
 
@@ -551,31 +600,72 @@ mod tests {
         assert_eq!(readings[1].windows[0].used_percent, 4.0);
     }
 
-    /// Verifies Google Code Assist remaining-fraction conversion into used percentages.
+    /// Verifies Antigravity statusline JSON parsing, pool grouping, and cache file round-trip.
     #[test]
-    fn parses_google_quota_buckets() {
+    fn parses_and_caches_agy_statusline_quota() {
+        let now_ms = 1_700_000_000_000_i64;
         let raw = json!({
-            "buckets": [
-                {
-                    "modelId": "gemini-2.5-pro",
-                    "remainingFraction": 0.75,
-                    "resetTime": "2026-03-10T05:00:00Z"
+            "email": "dev@example.com",
+            "session_id": "sess-123",
+            "model": { "display_name": "Gemini 4 Neon" },
+            "quota": {
+                "gemini-5h": {
+                    "remaining_fraction": 0.90,
+                    "reset_in_seconds": 17000
                 },
-                {
-                    "modelId": "gemini-2.5-flash",
-                    "remainingFraction": 1.0,
-                    "resetTime": "2026-03-10T05:00:00Z"
+                "gemini-weekly": {
+                    "remaining_fraction": 0.75,
+                    "reset_time": "2026-07-06T07:50:32Z",
+                    "reset_in_seconds": 560580
+                },
+                "claude-weekly": {
+                    "remaining_fraction": 0.60,
+                    "reset_in_seconds": 500000
                 }
-            ]
+            }
         });
-        let parsed: GoogleQuotaResponse = serde_json::from_value(raw).unwrap();
-        let readings = parse_google_quota(parsed, 1_700_000_000_000);
+        let payload: AgyStatuslinePayload = serde_json::from_value(raw).unwrap();
+        let readings = parse_agy_statusline(&payload, now_ms);
 
         assert_eq!(readings.len(), 2);
-        assert_eq!(readings[0].provider, "google");
-        assert_eq!(readings[0].limit_id.as_deref(), Some("gemini-2.5-flash"));
-        assert!((readings[0].windows[0].used_percent - 0.0).abs() < 1e-9);
-        assert_eq!(readings[1].limit_id.as_deref(), Some("gemini-2.5-pro"));
-        assert!((readings[1].windows[0].used_percent - 25.0).abs() < 1e-9);
+
+        let claude_pool = readings
+            .iter()
+            .find(|r| r.provider_account_id.as_deref() == Some("claude-and-gpt-models"))
+            .unwrap();
+        assert_eq!(claude_pool.provider, "Antigravity");
+        assert_eq!(claude_pool.windows.len(), 1);
+        assert_eq!(claude_pool.windows[0].name, "weekly");
+        assert!((claude_pool.windows[0].used_percent - 40.0).abs() < 1e-9);
+
+        let gemini_pool = readings
+            .iter()
+            .find(|r| r.provider_account_id.as_deref() == Some("gemini-models"))
+            .unwrap();
+        assert_eq!(gemini_pool.windows.len(), 2);
+        let five_h = gemini_pool.windows.iter().find(|w| w.name == "5h").unwrap();
+        assert!((five_h.used_percent - 10.0).abs() < 1e-9);
+        assert_eq!(five_h.resets_at_ms, Some(now_ms + 17_000_000));
+        let weekly = gemini_pool
+            .windows
+            .iter()
+            .find(|w| w.name == "weekly")
+            .unwrap();
+        assert!((weekly.used_percent - 25.0).abs() < 1e-9);
+        assert!(weekly.resets_at_ms.is_some());
+
+        let dir = tempfile::tempdir().unwrap();
+        let cache_path = dir.path().join("agy-quota.json");
+        write_agy_cache(
+            &cache_path,
+            &CachedAgyQuota {
+                recorded_at_ms: now_ms,
+                readings,
+            },
+        )
+        .unwrap();
+        let loaded: CachedAgyQuota =
+            serde_json::from_str(&std::fs::read_to_string(&cache_path).unwrap()).unwrap();
+        assert_eq!(loaded.readings.len(), 2);
     }
 }
