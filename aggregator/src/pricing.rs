@@ -34,16 +34,23 @@ impl PriceCatalog {
         Self { by_lower }
     }
 
-    /// Looks up a model's API rates by exact name, `provider/model`, or stripped provider prefix.
+    /// Looks up a model's API rates by exact name, provider prefix (including LiteLLM aliases), or bare name.
     pub fn lookup(&self, model: &str, provider: Option<&str>) -> Option<&ModelPrice> {
         let model_lower = model.to_ascii_lowercase();
         if let Some(price) = self.by_lower.get(&model_lower) {
             return Some(price);
         }
         if let Some(provider) = provider.filter(|value| !value.is_empty()) {
-            let qualified = format!("{}/{model_lower}", provider.to_ascii_lowercase());
+            let provider_lower = provider.to_ascii_lowercase();
+            let qualified = format!("{provider_lower}/{model_lower}");
             if let Some(price) = self.by_lower.get(&qualified) {
                 return Some(price);
+            }
+            for alias in litellm_provider_aliases(&provider_lower) {
+                let aliased = format!("{alias}/{model_lower}");
+                if let Some(price) = self.by_lower.get(&aliased) {
+                    return Some(price);
+                }
             }
         }
         if let Some((_, bare)) = model_lower.split_once('/')
@@ -177,6 +184,16 @@ fn parse_litellm_catalog(
     Ok(prices)
 }
 
+/// Returns LiteLLM provider key prefixes corresponding to a chat's reported `model_provider`.
+fn litellm_provider_aliases(provider_lower: &str) -> &'static [&'static str] {
+    match provider_lower {
+        "google" => &["gemini", "vertex_ai"],
+        "openai" => &["openai"],
+        "anthropic" => &["anthropic"],
+        _ => &[],
+    }
+}
+
 /// Converts a non-negative per-token USD rate into USD per 1M tokens.
 fn to_per_million(rate: Option<f64>) -> Option<f64> {
     let value = rate?;
@@ -215,11 +232,16 @@ mod tests {
                 "litellm_provider": "openai",
                 "input_cost_per_token": 0.000002,
                 "output_cost_per_token": 0.00001
+            },
+            "gemini/gemini-4-neon": {
+                "litellm_provider": "gemini",
+                "input_cost_per_token": 0.000001,
+                "output_cost_per_token": 0.000004
             }
         }"#;
 
         let rows = parse_litellm_catalog(raw, 1_700_000_000_000).unwrap();
-        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.len(), 3);
 
         let catalog = PriceCatalog::from_rows(rows);
         let cost = catalog
@@ -253,5 +275,21 @@ mod tests {
             )
             .unwrap();
         assert!((gpt_cost - 2.0).abs() < 1e-9);
+
+        // LiteLLM alias lookup: "gemini-4-neon" with provider "google" matches "gemini/gemini-4-neon".
+        let gemini_cost = catalog
+            .calculate_cost(
+                "gemini-4-neon",
+                Some("google"),
+                Tokens {
+                    input: 1_000_000,
+                    output: 250_000,
+                    cache_read: 0,
+                    cache_write: 0,
+                    reasoning: 0,
+                },
+            )
+            .unwrap();
+        assert!((gemini_cost - 2.0).abs() < 1e-9);
     }
 }
