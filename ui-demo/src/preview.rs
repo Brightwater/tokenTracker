@@ -55,11 +55,29 @@ pub fn render_all(out_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         .into(),
     );
 
-    let mut state = view::State::new(view::TimeRange::Week);
+    let state = std::rc::Rc::new(std::cell::RefCell::new(view::State::new(
+        view::TimeRange::Week,
+    )));
     if let Some(data) = dashboard {
-        state.data = data;
+        state.borrow_mut().data = data;
     }
-    state.render(&window);
+
+    let resize_state = state.clone();
+    let resize_window = window.as_weak();
+    window.on_chart_resized(move |w, h| {
+        if w > 0
+            && h > 0
+            && let Some(window) = resize_window.upgrade()
+        {
+            let next = (w as u32, h as u32);
+            let mut st = resize_state.borrow_mut();
+            if st.chart_logical_size != next {
+                st.apply(view::Action::ResizeChart(w, h), &window);
+                st.render(&window);
+            }
+        }
+    });
+    state.borrow_mut().render(&window);
 
     let captures: &[(&str, i32, i32, f32)] = &[
         ("01-overview-dark.ppm", 0, 1, 1.0),
@@ -77,14 +95,45 @@ pub fn render_all(out_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         let theme = window.global::<Theme>();
         theme.set_mode(theme_mode);
         theme.set_scale(scale);
-        state.render(&window);
+        state.borrow_mut().render(&window);
 
+        slint::platform::update_timers_and_animations();
+        sw_window.draw_if_needed(|renderer| {
+            renderer.render(&mut buffer, width as usize);
+        });
+        // Second pass picks up any 1:1 chart re-render triggered by initial layout sizing.
         slint::platform::update_timers_and_animations();
         sw_window.draw_if_needed(|renderer| {
             renderer.render(&mut buffer, width as usize);
         });
         write_ppm(&out_dir.join(filename), width, height, &buffer)?;
     }
+
+    // Extra capture: 30D Overview in API $ mode (dense spline + peak/latest callouts)
+    window.set_active_page(0);
+    let theme = window.global::<Theme>();
+    theme.set_mode(1);
+    theme.set_scale(1.0);
+    {
+        let mut st = state.borrow_mut();
+        st.apply(view::Action::Range(view::TimeRange::Month), &window);
+        st.apply(view::Action::ToggleChartMode(true), &window);
+        st.render(&window);
+    }
+    slint::platform::update_timers_and_animations();
+    sw_window.draw_if_needed(|renderer| {
+        renderer.render(&mut buffer, width as usize);
+    });
+    slint::platform::update_timers_and_animations();
+    sw_window.draw_if_needed(|renderer| {
+        renderer.render(&mut buffer, width as usize);
+    });
+    write_ppm(
+        &out_dir.join("08-overview-30d-usd.ppm"),
+        width,
+        height,
+        &buffer,
+    )?;
     Ok(())
 }
 

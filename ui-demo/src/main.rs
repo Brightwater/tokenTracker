@@ -50,9 +50,30 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     };
 
+    let on_page = apply_action.clone();
+    window.on_select_page(move |page| on_page(view::Action::Page(page)));
     let on_range = apply_action.clone();
     window.on_select_range(move |idx| {
         on_range(view::Action::Range(view::TimeRange::from_index(idx)))
+    });
+    let on_chart_mode = apply_action.clone();
+    window.on_toggle_chart_mode(move |show_usd| {
+        on_chart_mode(view::Action::ToggleChartMode(show_usd))
+    });
+    let chart_resize_state = state.clone();
+    let chart_resize_window = window.as_weak();
+    window.on_chart_resized(move |w, h| {
+        if w > 0
+            && h > 0
+            && let Some(window) = chart_resize_window.upgrade()
+            && let Ok(mut state) = chart_resize_state.lock()
+        {
+            let next = (w as u32, h as u32);
+            if state.chart_logical_size != next {
+                state.apply(view::Action::ResizeChart(w, h), &window);
+                state.render(&window);
+            }
+        }
     });
     let on_sub = apply_action.clone();
     window.on_select_subscription(move |idx| on_sub(view::Action::SelectSubscription(idx)));
@@ -156,6 +177,7 @@ fn wire_preferences(
 ) {
     let weak = window.as_weak();
     let prefs_theme = prefs.clone();
+    let state_theme = state.clone();
     window.on_set_theme(move |mode| {
         if let Some(window) = weak.upgrade()
             && let Ok(mut prefs) = prefs_theme.lock()
@@ -163,6 +185,9 @@ fn wire_preferences(
             prefs.theme_mode = mode;
             window.global::<Theme>().set_mode(mode);
             let _ = preferences::save(&prefs);
+            if let Ok(mut state) = state_theme.lock() {
+                state.render(&window);
+            }
         }
     });
 

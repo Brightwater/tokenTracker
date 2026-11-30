@@ -1,13 +1,14 @@
 use super::{
     State, TimeRange, add_tokens, cache_rate_text, chat_name, compact, format_reset, format_usd,
-    format_usd_exact, list, relative_time, token_split_text,
+    format_usd_exact, list, relative_time, token_split_text, trend_chart,
 };
-use crate::{DailyBar, DemoWindow, HeatmapCell, ModelShareRow, RecentChatRow, SparkBar};
+use crate::{DemoWindow, HeatmapCell, ModelShareRow, RecentChatRow, SparkBar, Theme, TrendPoint};
 use chrono::{DateTime, Duration, Local, NaiveDate, TimeZone, Utc};
+use slint::{ComponentHandle, SharedString};
 use std::collections::{BTreeMap, HashMap};
 use token_tracker_protocol::{Tokens, dashboard::ChatId};
 
-/// Aggregated bucket used to build daily or hourly chart bars and KPI sparklines.
+/// Aggregated bucket used to build daily or hourly chart points and KPI sparklines.
 #[derive(Default, Clone, Copy)]
 struct BucketTotals {
     tokens: Tokens,
@@ -15,12 +16,19 @@ struct BucketTotals {
     has_usd: bool,
 }
 
-/// Aggregated Overview totals, chart bars, and per-model breakdown for one selected time range.
+/// One labeled time bucket in the Usage Trend series before axis normalization.
+struct TrendBucket {
+    label: String,
+    full_date: String,
+    totals: BucketTotals,
+}
+
+/// Aggregated Overview totals, chart buckets, and per-model breakdown for one selected time range.
 struct PeriodSummary {
     tokens: Tokens,
     usd: f64,
     has_usd: bool,
-    bars: Vec<DailyBar>,
+    series: Vec<TrendBucket>,
     models: HashMap<String, BucketTotals>,
 }
 
@@ -37,7 +45,7 @@ impl BucketTotals {
 
 impl State {
     /// Populates all Overview KPIs, charts, heatmap, top models, and recent chats.
-    pub(super) fn render_overview(&self, window: &DemoWindow, now: DateTime<Utc>) {
+    pub(super) fn render_overview(&mut self, window: &DemoWindow, now: DateTime<Utc>) {
         window.set_ov_period_label(self.range.label().into());
 
         let today_local = now.with_timezone(&Local).date_naive();
@@ -54,7 +62,7 @@ impl State {
         let period_tokens = summary.tokens;
         let period_usd = summary.usd;
         let period_has_usd = summary.has_usd;
-        let bars = summary.bars;
+        let series = summary.series;
         let model_totals = summary.models;
 
         // KPI 1: API Value + 7-day sparkline
@@ -108,8 +116,23 @@ impl State {
             .into(),
         );
 
-        // Main stacked bar chart
-        window.set_ov_daily_bars(list(bars));
+        // Main Usage Trend line/area chart
+        let theme_mode = window.global::<Theme>().get_mode();
+        let dpr = window.window().scale_factor().max(1.0);
+        let phys_w = (self.chart_logical_size.0 as f32 * dpr).round() as u32;
+        let phys_h = (self.chart_logical_size.1 as f32 * dpr).round() as u32;
+        let (trend_image, trend_points, trend_y_ticks) = build_trend_chart(
+            &series,
+            self.chart_show_usd,
+            theme_mode,
+            phys_w,
+            phys_h,
+            dpr,
+        );
+        window.set_ov_chart_show_usd(self.chart_show_usd);
+        window.set_ov_trend_image(trend_image);
+        window.set_ov_trend_points(list(trend_points));
+        window.set_ov_trend_y_ticks(list(trend_y_ticks));
 
         // Top models horizontal bars
         window.set_ov_top_models(list(build_top_models(model_totals)));
@@ -118,7 +141,9 @@ impl State {
         window.set_ov_heatmap(list(build_heatmap(today_local, &daily_map)));
 
         // Top 5 most recently active chats
-        window.set_ov_recent_chats(list(self.build_recent_chats(now)));
+        let (recent_ids, recent_rows) = self.build_recent_chats(now);
+        self.recent_chats = recent_ids;
+        window.set_ov_recent_chats(list(recent_rows));
     }
 
     /// Combines completed daily rows with live today activity into a per-date bucket map.
@@ -201,27 +226,15 @@ impl State {
                 .add(act.tokens, est_usd);
         }
 
-        let peak_tokens = hourly
-            .values()
-            .map(|b| b.tokens.total())
-            .max()
-            .unwrap_or(1)
-            .max(1) as f32;
-        let peak_usd = hourly
-            .values()
-            .map(|b| b.usd)
-            .fold(0.0_f64, f64::max)
-            .max(0.01) as f32;
-
-        let bars = hourly
+        let series = hourly
             .into_iter()
             .enumerate()
-            .map(|(idx, (hour_ms, bucket))| {
+            .map(|(idx, (hour_ms, totals))| {
                 let local_dt = Utc
                     .timestamp_millis_opt(hour_ms)
                     .single()
                     .map(|dt| dt.with_timezone(&Local));
-                let label = if idx % 4 == 0 {
+                let label = if idx % 4 == 0 || idx == 23 {
                     local_dt
                         .map(|dt| dt.format("%H:00").to_string())
                         .unwrap_or_default()
@@ -231,7 +244,11 @@ impl State {
                 let full_date = local_dt
                     .map(|dt| dt.format("%b %d %H:00").to_string())
                     .unwrap_or_default();
-                make_bar(label, full_date, bucket, peak_tokens, peak_usd)
+                TrendBucket {
+                    label,
+                    full_date,
+                    totals,
+                }
             })
             .collect();
 
@@ -239,7 +256,7 @@ impl State {
             tokens: total.tokens,
             usd: total.usd,
             has_usd: total.has_usd,
-            bars,
+            series,
             models,
         }
     }
@@ -296,31 +313,23 @@ impl State {
             }
         }
 
-        let peak_tokens = series
-            .iter()
-            .map(|(_, b)| b.tokens.total())
-            .max()
-            .unwrap_or(1)
-            .max(1) as f32;
-        let peak_usd = series
-            .iter()
-            .map(|(_, b)| b.usd)
-            .fold(0.0_f64, f64::max)
-            .max(0.01) as f32;
-
-        let bars = series
+        let series = series
             .into_iter()
             .enumerate()
-            .map(|(idx, (date, bucket))| {
+            .map(|(idx, (date, totals))| {
                 let label = if num_days <= 7 {
-                    date.format("%a").to_string()
+                    date.format("%a %d").to_string()
                 } else if idx % 5 == 0 || idx == (num_days as usize - 1) {
                     date.format("%m/%d").to_string()
                 } else {
                     String::new()
                 };
                 let full_date = date.format("%a, %b %d").to_string();
-                make_bar(label, full_date, bucket, peak_tokens, peak_usd)
+                TrendBucket {
+                    label,
+                    full_date,
+                    totals,
+                }
             })
             .collect();
 
@@ -328,18 +337,18 @@ impl State {
             tokens: total.tokens,
             usd: total.usd,
             has_usd: total.has_usd,
-            bars,
+            series,
             models,
         }
     }
 
-    /// Computes all-time KPI totals from `Dashboard.chats` while displaying the last 30 days in the chart.
+    /// Computes all-time KPI totals from `Dashboard.chats` and plots up to 1 year of daily or weekly history.
     fn compute_all_time_overview(
         &self,
         today: NaiveDate,
         daily_map: &BTreeMap<NaiveDate, BucketTotals>,
     ) -> PeriodSummary {
-        let bars = self.compute_days_overview(today, 30, daily_map).bars;
+        let series = build_all_time_series(today, daily_map);
         let mut total = BucketTotals::default();
         let mut models: HashMap<String, BucketTotals> = HashMap::new();
 
@@ -355,7 +364,7 @@ impl State {
             tokens: total.tokens,
             usd: total.usd,
             has_usd: total.has_usd,
-            bars,
+            series,
             models,
         }
     }
@@ -466,7 +475,7 @@ impl State {
     }
 
     /// Builds the top 5 most recently active chat rows for the Overview quick-jump card.
-    fn build_recent_chats(&self, now: DateTime<Utc>) -> Vec<RecentChatRow> {
+    fn build_recent_chats(&self, now: DateTime<Utc>) -> (Vec<ChatId>, Vec<RecentChatRow>) {
         let mut activity_last: HashMap<&ChatId, i64> = HashMap::new();
         for act in &self.data.activity {
             activity_last
@@ -503,56 +512,167 @@ impl State {
             .collect();
         sorted.sort_by_key(|row| std::cmp::Reverse(row.1));
 
-        sorted
-            .into_iter()
-            .take(5)
-            .map(|(id, ts, tokens, usd, models)| {
-                let chat_index = self
-                    .ordered_chats
-                    .iter()
-                    .position(|ordered| ordered == id)
-                    .map(|idx| idx as i32)
-                    .unwrap_or(-1);
-                RecentChatRow {
-                    title: chat_name(id).into(),
-                    meta: format!("{} · {} · {models}", id.collector, id.client).into(),
-                    last_active: relative_time(ts, now).into(),
-                    tokens: compact(tokens.total()).into(),
-                    usd: format_usd(usd).into(),
-                    chat_index,
-                }
-            })
-            .collect()
+        let mut ids = Vec::new();
+        let mut rows = Vec::new();
+        for (idx, (id, ts, tokens, usd, models)) in sorted.into_iter().take(5).enumerate() {
+            ids.push(id.clone());
+            rows.push(RecentChatRow {
+                title: chat_name(id).into(),
+                meta: format!("{} · {} · {models}", id.collector, id.client).into(),
+                last_active: relative_time(ts, now).into(),
+                tokens: compact(tokens.total()).into(),
+                usd: format_usd(usd).into(),
+                chat_index: idx as i32,
+            });
+        }
+        (ids, rows)
     }
 }
 
-/// Converts one aggregated bucket into a normalized Slint `DailyBar`.
-fn make_bar(
-    label: String,
-    full_date: String,
-    bucket: BucketTotals,
-    peak_tokens: f32,
-    peak_usd: f32,
-) -> DailyBar {
-    let cached = (bucket.tokens.cache_read + bucket.tokens.cache_write) as f32;
-    let input = bucket.tokens.input as f32;
-    let output = (bucket.tokens.output + bucket.tokens.reasoning) as f32;
+/// Builds the All-Time chart series from the earliest available day through `today`, rolling up into weekly buckets past 45 days.
+fn build_all_time_series(
+    today: NaiveDate,
+    daily_map: &BTreeMap<NaiveDate, BucketTotals>,
+) -> Vec<TrendBucket> {
+    let earliest = daily_map
+        .keys()
+        .next()
+        .copied()
+        .unwrap_or_else(|| today - Duration::days(29))
+        .min(today);
+    let span_days = (today - earliest).num_days() + 1;
 
-    DailyBar {
-        label: label.into(),
-        full_date: full_date.into(),
-        total_text: compact(bucket.tokens.total()).into(),
-        usd_text: format_usd(bucket.has_usd.then_some(bucket.usd)).into(),
-        detail_text: token_split_text(bucket.tokens).into(),
-        input_frac: (input / peak_tokens).clamp(0.0, 1.0),
-        output_frac: (output / peak_tokens).clamp(0.0, 1.0),
-        cached_frac: (cached / peak_tokens).clamp(0.0, 1.0),
-        usd_frac: if bucket.has_usd {
-            (bucket.usd as f32 / peak_usd).clamp(0.0, 1.0)
-        } else {
-            0.0
-        },
+    if span_days <= 45 {
+        let count = span_days as usize;
+        let stride = (count / 6).max(1);
+        return (0..span_days)
+            .enumerate()
+            .map(|(idx, offset)| {
+                let date = earliest + Duration::days(offset);
+                let totals = daily_map.get(&date).copied().unwrap_or_default();
+                let label = if count <= 7 {
+                    date.format("%a %d").to_string()
+                } else if idx % stride == 0 || idx == count - 1 {
+                    date.format("%b %d").to_string()
+                } else {
+                    String::new()
+                };
+                TrendBucket {
+                    label,
+                    full_date: date.format("%a, %b %d").to_string(),
+                    totals,
+                }
+            })
+            .collect();
     }
+
+    // Group into 7-day buckets aligned to end on `today` so up to 1 year renders as <= 53 smooth points.
+    let weeks = ((span_days + 6) / 7) as usize;
+    let first_start = today - Duration::days((weeks as i64) * 7 - 1);
+    let stride = (weeks / 6).max(1);
+
+    (0..weeks)
+        .map(|idx| {
+            let start = first_start + Duration::days((idx as i64) * 7);
+            let end = (start + Duration::days(6)).min(today);
+            let mut totals = BucketTotals::default();
+            for (_, bucket) in daily_map.range(start..=end) {
+                totals.add(bucket.tokens, bucket.has_usd.then_some(bucket.usd));
+            }
+            let label = if idx % stride == 0 || idx == weeks - 1 {
+                start.format("%b %d").to_string()
+            } else {
+                String::new()
+            };
+            let full_date = format!("{} – {}", start.format("%b %d"), end.format("%b %d"));
+            TrendBucket {
+                label,
+                full_date,
+                totals,
+            }
+        })
+        .collect()
+}
+
+/// Builds the rasterized line/area chart image, normalized Slint points, and Y-axis tick labels.
+fn build_trend_chart(
+    series: &[TrendBucket],
+    show_usd: bool,
+    theme_mode: i32,
+    phys_w: u32,
+    phys_h: u32,
+    dpr: f32,
+) -> (slint::Image, Vec<TrendPoint>, Vec<SharedString>) {
+    let values: Vec<f64> = series
+        .iter()
+        .map(|entry| {
+            if show_usd {
+                if entry.totals.has_usd {
+                    entry.totals.usd.max(0.0)
+                } else {
+                    0.0
+                }
+            } else {
+                entry.totals.tokens.total().max(0) as f64
+            }
+        })
+        .collect();
+
+    let raw_max = values.iter().copied().fold(0.0_f64, f64::max);
+    let y_max = trend_chart::nice_ceiling(raw_max, show_usd);
+    let y_ticks = trend_chart::y_axis_ticks(y_max, show_usd)
+        .into_iter()
+        .map(SharedString::from)
+        .collect();
+
+    let peak_index = values
+        .iter()
+        .enumerate()
+        .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
+        .and_then(|(idx, &v)| (v > 0.0).then_some(idx));
+    let latest_nonzero = values.iter().rposition(|&v| v > 0.0);
+
+    let count = series.len();
+    let mut coords = Vec::with_capacity(count);
+    let mut points = Vec::with_capacity(count);
+
+    for (idx, (entry, &val)) in series.iter().zip(values.iter()).enumerate() {
+        let (x_frac, y_frac) = trend_chart::point_coords(idx, count, val, y_max);
+        coords.push((x_frac, y_frac));
+
+        let value_label = if show_usd {
+            if entry.totals.has_usd {
+                format_usd_exact(entry.totals.usd)
+            } else {
+                "$0.00".into()
+            }
+        } else {
+            compact(entry.totals.tokens.total())
+        };
+
+        let show_value = if count <= 10 {
+            val > 0.0
+        } else {
+            peak_index == Some(idx)
+                || (latest_nonzero == Some(idx)
+                    && peak_index.is_none_or(|peak| peak.abs_diff(idx) >= 3))
+        };
+
+        points.push(TrendPoint {
+            label: entry.label.clone().into(),
+            full_date: entry.full_date.clone().into(),
+            value_label: value_label.into(),
+            total_text: compact(entry.totals.tokens.total()).into(),
+            usd_text: format_usd(entry.totals.has_usd.then_some(entry.totals.usd)).into(),
+            detail_text: token_split_text(entry.totals.tokens).into(),
+            x_frac,
+            y_frac,
+            show_value,
+        });
+    }
+
+    let image = trend_chart::render_trend_image(&coords, theme_mode, show_usd, phys_w, phys_h, dpr);
+    (image, points, y_ticks)
 }
 
 /// Builds 7-day mini sparklines for USD value and total tokens.

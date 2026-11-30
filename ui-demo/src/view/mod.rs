@@ -2,6 +2,7 @@ mod chats;
 mod overview;
 mod settings;
 mod subscriptions;
+mod trend_chart;
 
 use crate::DemoWindow;
 use chrono::{DateTime, Local, TimeZone, Utc};
@@ -83,7 +84,10 @@ impl ChatSort {
 
 /// User-initiated view state transitions handled on the UI thread.
 pub enum Action {
+    Page(i32),
     Range(TimeRange),
+    ToggleChartMode(bool),
+    ResizeChart(i32, i32),
     SelectSubscription(i32),
     SelectChat(i32),
     OpenChatFromOverview(i32),
@@ -94,10 +98,13 @@ pub enum Action {
 pub struct State {
     pub data: Dashboard,
     pub range: TimeRange,
+    pub chart_show_usd: bool,
+    pub chart_logical_size: (u32, u32),
     pub selected_subscription: usize,
     pub chat_sort: ChatSort,
     pub selected_chat: Option<ChatId>,
     pub ordered_chats: Vec<ChatId>,
+    pub recent_chats: Vec<ChatId>,
 }
 
 impl State {
@@ -106,19 +113,34 @@ impl State {
         Self {
             data: Dashboard::default(),
             range: default_range,
+            chart_show_usd: false,
+            chart_logical_size: (560, 196),
             selected_subscription: 0,
             chat_sort: ChatSort::Recent,
             selected_chat: None,
             ordered_chats: Vec::new(),
+            recent_chats: Vec::new(),
         }
     }
 
     /// Applies one UI action to the local selection state.
     pub fn apply(&mut self, action: Action, window: &DemoWindow) {
         match action {
+            Action::Page(page) => {
+                window.set_active_page(page);
+            }
             Action::Range(range) => {
                 self.range = range;
                 window.set_time_range(range.to_index());
+            }
+            Action::ToggleChartMode(show_usd) => {
+                self.chart_show_usd = show_usd;
+                window.set_ov_chart_show_usd(show_usd);
+            }
+            Action::ResizeChart(w, h) => {
+                if w > 0 && h > 0 {
+                    self.chart_logical_size = (w as u32, h as u32);
+                }
             }
             Action::SelectSubscription(index) => {
                 if index >= 0 {
@@ -136,7 +158,7 @@ impl State {
             Action::OpenChatFromOverview(index) => {
                 if let Some(id) = usize::try_from(index)
                     .ok()
-                    .and_then(|i| self.ordered_chats.get(i))
+                    .and_then(|i| self.recent_chats.get(i))
                 {
                     self.selected_chat = Some(id.clone());
                     window.set_active_page(2);
@@ -149,16 +171,64 @@ impl State {
         }
     }
 
-    /// Recomputes all view models and pushes them into the Slint window.
+    /// Recomputes sidebar badges and the currently visible page so hidden pages avoid rebuilding Slint models.
     pub fn render(&mut self, window: &DemoWindow) {
         let now = Utc::now();
         window.set_time_range(self.range.to_index());
         window.set_chat_sort_mode(self.chat_sort.to_index());
+        self.render_sidebar_summary(window);
 
-        self.render_chats(window, now);
-        self.render_overview(window, now);
-        self.render_subscriptions(window, now);
-        self.render_settings(window, now);
+        match window.get_active_page() {
+            0 => self.render_overview(window, now),
+            1 => self.render_subscriptions(window, now),
+            2 => self.render_chats(window, now),
+            _ => self.render_settings(window, now),
+        }
+    }
+
+    /// Updates lightweight sidebar counts and collector online summary without rebuilding page lists.
+    fn render_sidebar_summary(&self, window: &DemoWindow) {
+        let mut subs: std::collections::BTreeSet<(&str, &str)> = std::collections::BTreeSet::new();
+        for q in &self.data.quota {
+            subs.insert((q.provider.as_str(), q.account.as_str()));
+        }
+        for v in &self.data.subscription_values {
+            subs.insert((v.provider.as_str(), v.account.as_str()));
+        }
+        window.set_nav_sub_count(
+            if subs.is_empty() {
+                String::new()
+            } else {
+                subs.len().to_string()
+            }
+            .into(),
+        );
+
+        let mut chats: std::collections::HashSet<&ChatId> = std::collections::HashSet::new();
+        for row in &self.data.chats {
+            chats.insert(&row.chat);
+        }
+        window.set_nav_chat_count(
+            if chats.is_empty() {
+                String::new()
+            } else {
+                chats.len().to_string()
+            }
+            .into(),
+        );
+
+        let total = self.data.collector_statuses.len();
+        let online_count = self
+            .data
+            .collector_statuses
+            .iter()
+            .filter(|c| c.online)
+            .count();
+        if total == 0 && self.data.collectors > 0 {
+            window.set_collectors_summary(format!("{} tracked", self.data.collectors).into());
+        } else {
+            window.set_collectors_summary(format!("{online_count}/{total} online").into());
+        }
     }
 }
 

@@ -1,12 +1,12 @@
 import { Theme } from "theme.slint";
 import {
-    DailyBar,
     HeatmapCell,
     ModelShareRow,
     PillButton,
     QuotaSeriesPoint,
     SparkBar,
     StatusPill,
+    TrendPoint,
 } from "components.slint";
 import { OverviewView, RecentChatRow } from "overview.slint";
 import {
@@ -19,7 +19,7 @@ import { CollectorRow, SettingsView } from "settings.slint";
 
 export {
     Theme,
-    DailyBar,
+    TrendPoint,
     SparkBar,
     ModelShareRow,
     HeatmapCell,
@@ -93,6 +93,8 @@ export component DemoWindow inherits Window {
     in property <string> status: "Connecting";
     in property <string> source: "";
     in property <string> collectors-summary: "0/0 online";
+    in property <string> nav-sub-count: "";
+    in property <string> nav-chat-count: "";
 
     // Overview properties
     in property <string> ov-period-label: "7D";
@@ -110,8 +112,10 @@ export component DemoWindow inherits Window {
     in property <float> ov-top-sub-progress: -1.0;
     in property <string> ov-cache-rate: "—";
     in property <string> ov-cache-subtitle: "";
-    in property <[DailyBar]> ov-daily-bars: [];
-    in-out property <bool> ov-chart-show-usd: false;
+    in property <image> ov-trend-image;
+    in property <[TrendPoint]> ov-trend-points: [];
+    in property <[string]> ov-trend-y-ticks: [];
+    in property <bool> ov-chart-show-usd: false;
     in property <[ModelShareRow]> ov-top-models: [];
     in property <[HeatmapCell]> ov-heatmap: [];
     in property <[RecentChatRow]> ov-recent-chats: [];
@@ -159,7 +163,10 @@ export component DemoWindow inherits Window {
     in property <int> default-range: 1;
 
     // Callbacks
+    callback select-page(int);
     callback select-range(int);
+    callback toggle-chart-mode(bool);
+    callback chart-resized(int, int);
     callback select-subscription(int);
     callback select-chat(int);
     callback open-chat-from-overview(int);
@@ -215,24 +222,24 @@ export component DemoWindow inherits Window {
                 NavItem {
                     label: "Overview";
                     active: root.active-page == 0;
-                    clicked => { root.active-page = 0; }
+                    clicked => { root.select-page(0); }
                 }
                 NavItem {
                     label: "Subscriptions";
-                    badge: root.sub-tabs.length > 0 ? "" + root.sub-tabs.length : "";
+                    badge: root.nav-sub-count;
                     active: root.active-page == 1;
-                    clicked => { root.active-page = 1; }
+                    clicked => { root.select-page(1); }
                 }
                 NavItem {
                     label: "Chats";
-                    badge: root.chat-rows.length > 0 ? "" + root.chat-rows.length : "";
+                    badge: root.nav-chat-count;
                     active: root.active-page == 2;
-                    clicked => { root.active-page = 2; }
+                    clicked => { root.select-page(2); }
                 }
                 NavItem {
                     label: "Settings";
                     active: root.active-page == 3;
-                    clicked => { root.active-page = 3; }
+                    clicked => { root.select-page(3); }
                 }
 
                 Rectangle { vertical-stretch: 1; background: transparent; }
@@ -309,29 +316,32 @@ export component DemoWindow inherits Window {
                         vertical-alignment: center;
                     }
 
-                    if root.active-page == 0: HorizontalLayout {
-                        spacing: 4px * Theme.scale;
+                    if root.active-page == 0: VerticalLayout {
                         alignment: center;
 
-                        PillButton {
-                            label: "24H";
-                            active: root.time-range == 0;
-                            clicked => { root.select-range(0); }
-                        }
-                        PillButton {
-                            label: "7D";
-                            active: root.time-range == 1;
-                            clicked => { root.select-range(1); }
-                        }
-                        PillButton {
-                            label: "30D";
-                            active: root.time-range == 2;
-                            clicked => { root.select-range(2); }
-                        }
-                        PillButton {
-                            label: "All";
-                            active: root.time-range == 3;
-                            clicked => { root.select-range(3); }
+                        HorizontalLayout {
+                            spacing: 4px * Theme.scale;
+
+                            PillButton {
+                                label: "24H";
+                                active: root.time-range == 0;
+                                clicked => { root.select-range(0); }
+                            }
+                            PillButton {
+                                label: "7D";
+                                active: root.time-range == 1;
+                                clicked => { root.select-range(1); }
+                            }
+                            PillButton {
+                                label: "30D";
+                                active: root.time-range == 2;
+                                clicked => { root.select-range(2); }
+                            }
+                            PillButton {
+                                label: "All";
+                                active: root.time-range == 3;
+                                clicked => { root.select-range(3); }
+                            }
                         }
                     }
                 }
@@ -357,13 +367,17 @@ export component DemoWindow inherits Window {
                 top-sub-progress: root.ov-top-sub-progress;
                 cache-rate: root.ov-cache-rate;
                 cache-subtitle: root.ov-cache-subtitle;
-                daily-bars: root.ov-daily-bars;
-                chart-show-usd <=> root.ov-chart-show-usd;
+                trend-image: root.ov-trend-image;
+                trend-points: root.ov-trend-points;
+                trend-y-ticks: root.ov-trend-y-ticks;
+                chart-show-usd: root.ov-chart-show-usd;
                 top-models: root.ov-top-models;
                 heatmap: root.ov-heatmap;
                 recent-chats: root.ov-recent-chats;
                 open-chat(idx) => { root.open-chat-from-overview(idx); }
-                open-subscriptions => { root.active-page = 1; }
+                open-subscriptions => { root.select-page(1); }
+                toggle-chart-mode(usd) => { root.toggle-chart-mode(usd); }
+                chart-resized(w, h) => { root.chart-resized(w, h); }
             }
 
             if root.active-page == 1: SubscriptionsView {

@@ -3,13 +3,13 @@ import { Theme } from "theme.slint";
 import {
     ActivityHeatmapCard,
     Card,
-    DailyBar,
-    DailyStackedChart,
     HeatmapCell,
     MetricCard,
     ModelShareList,
     ModelShareRow,
     SparkBar,
+    TrendPoint,
+    UsageTrendChart,
 } from "components.slint";
 
 export struct RecentChatRow {
@@ -41,14 +41,18 @@ export component OverviewView inherits ScrollView {
     in property <string> cache-rate: "—";
     in property <string> cache-subtitle: "0 cached · 0 chats";
 
-    in property <[DailyBar]> daily-bars: [];
-    in-out property <bool> chart-show-usd: false;
+    in property <image> trend-image;
+    in property <[TrendPoint]> trend-points: [];
+    in property <[string]> trend-y-ticks: [];
+    in property <bool> chart-show-usd: false;
     in property <[ModelShareRow]> top-models: [];
     in property <[HeatmapCell]> heatmap: [];
     in property <[RecentChatRow]> recent-chats: [];
 
     callback open-chat(int);
     callback open-subscriptions();
+    callback toggle-chart-mode(bool);
+    callback chart-resized(int, int);
 
     VerticalLayout {
         padding: Theme.space-lg;
@@ -98,12 +102,16 @@ export component OverviewView inherits ScrollView {
         HorizontalLayout {
             spacing: Theme.space-md;
 
-            DailyStackedChart {
+            UsageTrendChart {
                 horizontal-stretch: 2;
                 title: "Usage Trend";
-                subtitle: root.period-label + " · hover bars for breakdown";
-                bars: root.daily-bars;
-                show-usd <=> root.chart-show-usd;
+                subtitle: root.period-label + " · hover chart for details";
+                chart-image: root.trend-image;
+                points: root.trend-points;
+                y-ticks: root.trend-y-ticks;
+                show-usd: root.chart-show-usd;
+                toggle-mode(usd) => { root.toggle-chart-mode(usd); }
+                chart-resized(w, h) => { root.chart-resized(w, h); }
             }
 
             ModelShareList {

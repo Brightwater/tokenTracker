@@ -6,3 +6,6 @@ members = [
     "ingest-protocol",
     "ui-demo",
 ]
+
+[profile.dev.package.i-slint-renderer-software]
+opt-level = 3
