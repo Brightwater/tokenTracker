@@ -5,6 +5,7 @@ SELECT
     a.provider_account_id,
     coalesce(q.limit_id, '') AS limiter,
     q.window_name,
+    q.window_minutes,
     coalesce(q.source_at_ms, q.observed_at_ms) AS time_ms,
     q.resets_at_ms,
     q.used_percent

@@ -67,7 +67,7 @@ fn current_time_ms() -> i64 {
 /// Formats raw snapshot rows into the public dashboard payload.
 fn build_dashboard(data: SnapshotData, now_ms: i64) -> Dashboard {
     let quota_points = data.quota.into_iter().map(format_quota_point).collect();
-    let estimates = quota::estimate_quota(
+    let analysis = quota::analyze(
         &data.quota_history,
         &data.collector_accounts,
         &data.chat_deltas,
@@ -79,7 +79,8 @@ fn build_dashboard(data: SnapshotData, now_ms: i64) -> Dashboard {
         days: data.days,
         activity: data.activity,
         quota: quota_points,
-        estimates,
+        estimates: analysis.estimates,
+        subscription_values: analysis.subscription_values,
         collectors: data.collectors,
     }
 }

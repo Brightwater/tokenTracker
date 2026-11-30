@@ -9,6 +9,8 @@ pub struct Dashboard {
     pub quota: Vec<QuotaPoint>,
     #[serde(default)]
     pub estimates: Vec<QuotaEstimate>,
+    #[serde(default)]
+    pub subscription_values: Vec<SubscriptionValue>,
     pub collectors: i64,
 }
 
@@ -64,4 +66,19 @@ pub struct QuotaEstimate {
     pub hour_ms: i64,
     pub chat: Option<ChatId>,
     pub points: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct SubscriptionValue {
+    pub provider: String,
+    pub account: String,
+    pub limit: String,
+    pub window: String,
+    pub observed_points: f64,
+    pub observed_usd: f64,
+    pub sample_count: i64,
+    pub full_window_usd: f64,
+    pub monthly_usd: Option<f64>,
+    pub correlation: Option<f64>,
+    pub warning: Option<String>,
 }
