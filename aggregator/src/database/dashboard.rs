@@ -158,6 +158,7 @@ async fn query_snapshot(
                 messages: row.get("message_count"),
                 usd: row.get("estimated_cost_usd"),
                 last_active_at_ms,
+                activity: row.get("activity"),
             }
         })
         .fetch_all(&mut *db)

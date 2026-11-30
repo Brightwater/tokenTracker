@@ -98,14 +98,17 @@ export component DemoWindow inherits Window {
 
     // Overview properties
     in property <string> ov-period-label: "7D";
-    in property <string> ov-api-value: "$0.00";
-    in property <string> ov-api-subtitle: "";
-    in property <[SparkBar]> ov-usd-sparkline: [];
+    in property <string> ov-activity-value: "0 chats";
+    in property <string> ov-activity-suffix: "";
+    in property <string> ov-activity-subtitle: "";
+    in property <string> ov-activity-badge: "";
+    in property <int> ov-activity-chat-index: -1;
     in property <string> ov-total-tokens: "0";
     in property <string> ov-token-breakdown: "";
     in property <[SparkBar]> ov-token-sparkline: [];
-    in property <string> ov-top-sub-name: "No active subscription";
+    in property <string> ov-top-sub-title: "CURRENT SUBSCRIPTION";
     in property <string> ov-top-sub-value: "—";
+    in property <string> ov-top-sub-value-suffix: "";
     in property <string> ov-top-sub-subtitle: "";
     in property <string> ov-top-sub-badge: "";
     in property <bool> ov-top-sub-warn: false;
@@ -353,14 +356,17 @@ export component DemoWindow inherits Window {
             if root.active-page == 0: OverviewView {
                 vertical-stretch: 1;
                 period-label: root.ov-period-label;
-                api-value: root.ov-api-value;
-                api-subtitle: root.ov-api-subtitle;
-                usd-sparkline: root.ov-usd-sparkline;
+                activity-value: root.ov-activity-value;
+                activity-suffix: root.ov-activity-suffix;
+                activity-subtitle: root.ov-activity-subtitle;
+                activity-badge: root.ov-activity-badge;
+                activity-chat-index: root.ov-activity-chat-index;
                 total-tokens: root.ov-total-tokens;
                 token-breakdown: root.ov-token-breakdown;
                 token-sparkline: root.ov-token-sparkline;
-                top-sub-name: root.ov-top-sub-name;
+                top-sub-title: root.ov-top-sub-title;
                 top-sub-value: root.ov-top-sub-value;
+                top-sub-value-suffix: root.ov-top-sub-value-suffix;
                 top-sub-subtitle: root.ov-top-sub-subtitle;
                 top-sub-badge: root.ov-top-sub-badge;
                 top-sub-warn: root.ov-top-sub-warn;
@@ -375,6 +381,7 @@ export component DemoWindow inherits Window {
                 heatmap: root.ov-heatmap;
                 recent-chats: root.ov-recent-chats;
                 open-chat(idx) => { root.open-chat-from-overview(idx); }
+                open-chats => { root.select-page(2); }
                 open-subscriptions => { root.select-page(1); }
                 toggle-chart-mode(usd) => { root.toggle-chart-mode(usd); }
                 chart-resized(w, h) => { root.chart-resized(w, h); }

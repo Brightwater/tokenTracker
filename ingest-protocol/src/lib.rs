@@ -33,6 +33,8 @@ pub struct ChatTotal {
     pub message_count: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
@@ -48,6 +50,8 @@ pub enum Event {
         observed_at_ms: i64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source_at_ms: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        activity: Option<String>,
         session_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         account: Option<AccountRef>,

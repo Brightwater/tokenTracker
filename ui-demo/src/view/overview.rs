@@ -8,6 +8,12 @@ use slint::{ComponentHandle, SharedString};
 use std::collections::{BTreeMap, HashMap};
 use token_tracker_protocol::{Tokens, dashboard::ChatId};
 
+/// Chats updated within this window are treated as actively running on the Overview page.
+const ACTIVE_CHAT_WINDOW_MS: i64 = 5 * 60 * 1000;
+
+/// Subscriptions with quota readings within this window take priority as the current subscription.
+const RECENT_SUB_WINDOW_HOURS: i64 = 24;
+
 /// Aggregated bucket used to build daily or hourly chart points and KPI sparklines.
 #[derive(Default, Clone, Copy)]
 struct BucketTotals {
@@ -26,10 +32,18 @@ struct TrendBucket {
 /// Aggregated Overview totals, chart buckets, and per-model breakdown for one selected time range.
 struct PeriodSummary {
     tokens: Tokens,
-    usd: f64,
-    has_usd: bool,
     series: Vec<TrendBucket>,
     models: HashMap<String, BucketTotals>,
+}
+
+/// One chat aggregated across all models for recency sorting and Current Activity display.
+struct GroupedChat<'a> {
+    id: &'a ChatId,
+    last_active_at_ms: i64,
+    tokens: Tokens,
+    usd: Option<f64>,
+    models: String,
+    activity: Option<&'a str>,
 }
 
 impl BucketTotals {
@@ -60,58 +74,30 @@ impl State {
             TimeRange::All => self.compute_all_time_overview(today_local, &daily_map),
         };
         let period_tokens = summary.tokens;
-        let period_usd = summary.usd;
-        let period_has_usd = summary.has_usd;
         let series = summary.series;
         let model_totals = summary.models;
 
-        // KPI 1: API Value + 7-day sparkline
-        window.set_ov_api_value(
-            if period_has_usd {
-                format_usd_exact(period_usd)
-            } else {
-                "—".into()
-            }
-            .into(),
-        );
-        let divisor = match self.range {
-            TimeRange::Day => 1.0,
-            TimeRange::Week => 7.0,
-            TimeRange::Month => 30.0,
-            TimeRange::All => daily_map.len().max(1) as f64,
-        };
-        window.set_ov_api_subtitle(
-            if period_has_usd {
-                format!(
-                    "Avg {}/day equivalent",
-                    format_usd_exact(period_usd / divisor)
-                )
-            } else {
-                "Waiting for priced usage".into()
-            }
-            .into(),
-        );
+        // Group chats once for both the Current Activity KPI and Recently Active Chats card.
+        let grouped_chats = self.group_chats_by_recency();
 
-        // KPI 2: Tokens + In/Out/Cached split
+        // KPI 1: Current Activity (live chat if active, otherwise period chat count)
+        self.render_current_activity_card(window, now, &grouped_chats);
+
+        // KPI 2: Tokens + In/Out/Cached split + 7-day sparkline
         window.set_ov_total_tokens(compact(period_tokens.total()).into());
         window.set_ov_token_breakdown(token_split_text(period_tokens).into());
+        window.set_ov_token_sparkline(list(build_token_sparkline(today_local, &daily_map)));
 
-        // 7-day sparklines for API value and tokens
-        let (usd_spark, tok_spark) = build_sparklines(today_local, &daily_map);
-        window.set_ov_usd_sparkline(list(usd_spark));
-        window.set_ov_token_sparkline(list(tok_spark));
-
-        // KPI 3: Top Subscription
+        // KPI 3: Top Recent / Current Subscription
         self.render_top_subscription_card(window, now);
 
         // KPI 4: Cache Efficiency
-        let active_chat_count = self.count_active_chats(now);
         window.set_ov_cache_rate(cache_rate_text(period_tokens).into());
         window.set_ov_cache_subtitle(
             format!(
-                "{} cached · {} active chats",
+                "{} cached · {} fresh input",
                 compact(period_tokens.cache_read + period_tokens.cache_write),
-                active_chat_count
+                compact(period_tokens.input),
             )
             .into(),
         );
@@ -141,7 +127,7 @@ impl State {
         window.set_ov_heatmap(list(build_heatmap(today_local, &daily_map)));
 
         // Top 5 most recently active chats
-        let (recent_ids, recent_rows) = self.build_recent_chats(now);
+        let (recent_ids, recent_rows) = build_recent_chats(&grouped_chats, now);
         self.recent_chats = recent_ids;
         window.set_ov_recent_chats(list(recent_rows));
     }
@@ -254,8 +240,6 @@ impl State {
 
         PeriodSummary {
             tokens: total.tokens,
-            usd: total.usd,
-            has_usd: total.has_usd,
             series,
             models,
         }
@@ -335,8 +319,6 @@ impl State {
 
         PeriodSummary {
             tokens: total.tokens,
-            usd: total.usd,
-            has_usd: total.has_usd,
             series,
             models,
         }
@@ -362,27 +344,139 @@ impl State {
 
         PeriodSummary {
             tokens: total.tokens,
-            usd: total.usd,
-            has_usd: total.has_usd,
             series,
             models,
         }
     }
 
-    /// Picks the most active subscription and populates the Top Subscription overview card.
+    /// Populates the Current Activity card with the live chat if active, or the selected period's chat count when idle.
+    fn render_current_activity_card(
+        &self,
+        window: &DemoWindow,
+        now: DateTime<Utc>,
+        grouped_chats: &[GroupedChat<'_>],
+    ) {
+        let now_ms = now.timestamp_millis();
+        let live_count = grouped_chats
+            .iter()
+            .filter(|c| {
+                c.last_active_at_ms > 0 && now_ms - c.last_active_at_ms <= ACTIVE_CHAT_WINDOW_MS
+            })
+            .count();
+
+        if live_count > 0
+            && let Some(active) = grouped_chats.first()
+        {
+            let badge = if live_count > 1 {
+                format!("{live_count} LIVE")
+            } else {
+                "LIVE".into()
+            };
+            let (value, subtitle) = match active.activity {
+                Some(status) => (
+                    status.to_owned(),
+                    format!(
+                        "{} · {} · {}",
+                        active.id.client, active.models, active.id.collector
+                    ),
+                ),
+                None => (
+                    active.id.client.clone(),
+                    format!(
+                        "{} · {} · {}",
+                        active.models,
+                        compact(active.tokens.total()),
+                        active.id.collector
+                    ),
+                ),
+            };
+            window.set_ov_activity_badge(badge.into());
+            window.set_ov_activity_value(value.into());
+            window.set_ov_activity_suffix(relative_time(active.last_active_at_ms, now).into());
+            window.set_ov_activity_subtitle(subtitle.into());
+            window.set_ov_activity_chat_index(0);
+            return;
+        }
+
+        let active_in_period = self.count_active_chats(now);
+        let period_suffix = match self.range {
+            TimeRange::Day => "in 24H",
+            TimeRange::Week => "in 7D",
+            TimeRange::Month => "in 30D",
+            TimeRange::All => "all time",
+        };
+        let count_text = if active_in_period == 1 {
+            "1 chat".into()
+        } else {
+            format!("{active_in_period} chats")
+        };
+        let subtitle = match grouped_chats.first() {
+            Some(last) if last.last_active_at_ms > 0 => format!(
+                "Idle · Last {} ({})",
+                relative_time(last.last_active_at_ms, now),
+                last.id.client
+            ),
+            _ => "Idle · No chats recorded yet".into(),
+        };
+
+        window.set_ov_activity_badge("".into());
+        window.set_ov_activity_value(count_text.into());
+        window.set_ov_activity_suffix(period_suffix.into());
+        window.set_ov_activity_subtitle(subtitle.into());
+        window.set_ov_activity_chat_index(-1);
+    }
+
+    /// Picks the most recently active subscription and populates the Top Subscription overview card.
     fn render_top_subscription_card(&self, window: &DemoWindow, now: DateTime<Utc>) {
-        // Prefer the subscription value entry with highest observed USD (preferring weekly windows).
+        let mut distinct_subs: std::collections::HashSet<(&str, &str)> =
+            std::collections::HashSet::new();
+        let mut latest_sub_time: HashMap<(&str, &str), i64> = HashMap::new();
+        for q in &self.data.quota {
+            let key = (q.provider.as_str(), q.account.as_str());
+            distinct_subs.insert(key);
+            latest_sub_time
+                .entry(key)
+                .and_modify(|ts| *ts = (*ts).max(q.time_ms))
+                .or_insert(q.time_ms);
+        }
+        for v in &self.data.subscription_values {
+            distinct_subs.insert((v.provider.as_str(), v.account.as_str()));
+        }
+
+        let sub_count = distinct_subs.len();
+        let card_title = if sub_count > 1 {
+            format!("TOP SUBSCRIPTION · 1 OF {sub_count}")
+        } else {
+            "CURRENT SUBSCRIPTION".into()
+        };
+        window.set_ov_top_sub_title(card_title.into());
+
+        let recent_cutoff_ms = (now - Duration::hours(RECENT_SUB_WINDOW_HOURS)).timestamp_millis();
+
+        // Prefer subscriptions active in the last 24h, then weekly->monthly projections, then observed USD.
         let best_value = self.data.subscription_values.iter().max_by(|a, b| {
+            let a_recent = latest_sub_time
+                .get(&(a.provider.as_str(), a.account.as_str()))
+                .copied()
+                .unwrap_or(0)
+                >= recent_cutoff_ms;
+            let b_recent = latest_sub_time
+                .get(&(b.provider.as_str(), b.account.as_str()))
+                .copied()
+                .unwrap_or(0)
+                >= recent_cutoff_ms;
             let a_weekly = a.monthly_usd.is_some();
             let b_weekly = b.monthly_usd.is_some();
-            a_weekly.cmp(&b_weekly).then_with(|| {
-                a.observed_usd
-                    .partial_cmp(&b.observed_usd)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
+            a_recent
+                .cmp(&b_recent)
+                .then_with(|| a_weekly.cmp(&b_weekly))
+                .then_with(|| {
+                    a.observed_usd
+                        .partial_cmp(&b.observed_usd)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
         });
 
-        // Also find the latest quota reading for that subscription (or overall highest used %).
         let latest_quota = |provider: &str, account: &str, win: &str| {
             self.data
                 .quota
@@ -402,23 +496,23 @@ impl State {
                 format!("{}/win", format_usd_exact(val.full_window_usd))
             };
 
-            window.set_ov_top_sub_name(format!("{} · {}", val.provider, val.account).into());
             window.set_ov_top_sub_value(display_val.into());
+            window.set_ov_top_sub_value_suffix("API value".into());
             window.set_ov_top_sub_subtitle(
-                format!("{:.0}% {} · {}", used_pct, val.window, reset_str).into(),
+                format!("{} · {} · {}", val.provider, val.account, reset_str).into(),
             );
             window.set_ov_top_sub_progress((used_pct / 100.0) as f32);
             if val.warning.is_some() {
                 window.set_ov_top_sub_badge("Low conf.".into());
                 window.set_ov_top_sub_warn(true);
             } else {
-                window.set_ov_top_sub_badge(format!("{:.0}%", used_pct).into());
+                window.set_ov_top_sub_badge(format!("{:.0}% {}", used_pct, val.window).into());
                 window.set_ov_top_sub_warn(used_pct >= 85.0);
             }
             return;
         }
 
-        // Fallback: pick the latest quota reading with highest utilization.
+        // Fallback: pick the latest recent quota reading with highest utilization.
         let mut latest_by_key: HashMap<
             (&str, &str, &str),
             &token_tracker_protocol::dashboard::QuotaPoint,
@@ -435,21 +529,31 @@ impl State {
                 .or_insert(q);
         }
         if let Some(top) = latest_by_key.into_values().max_by(|a, b| {
-            a.used
-                .partial_cmp(&b.used)
-                .unwrap_or(std::cmp::Ordering::Equal)
+            let a_recent = a.time_ms >= recent_cutoff_ms;
+            let b_recent = b.time_ms >= recent_cutoff_ms;
+            a_recent.cmp(&b_recent).then_with(|| {
+                a.used
+                    .partial_cmp(&b.used)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
         }) {
-            window.set_ov_top_sub_name(format!("{} · {}", top.provider, top.account).into());
-            window.set_ov_top_sub_value(format!("{:.0}% used", top.used).into());
+            window.set_ov_top_sub_value(format!("{:.0}%", top.used).into());
+            window.set_ov_top_sub_value_suffix("used".into());
             window.set_ov_top_sub_subtitle(
-                format!("{} · {}", top.window, format_reset(top.reset_ms, now)).into(),
+                format!(
+                    "{} · {} · {}",
+                    top.provider,
+                    top.account,
+                    format_reset(top.reset_ms, now)
+                )
+                .into(),
             );
             window.set_ov_top_sub_progress((top.used / 100.0) as f32);
             window.set_ov_top_sub_badge(top.window.clone().into());
             window.set_ov_top_sub_warn(top.used >= 85.0);
         } else {
-            window.set_ov_top_sub_name("No active subscription".into());
             window.set_ov_top_sub_value("—".into());
+            window.set_ov_top_sub_value_suffix("".into());
             window.set_ov_top_sub_subtitle("Waiting for quota readings".into());
             window.set_ov_top_sub_progress(-1.0);
             window.set_ov_top_sub_badge("".into());
@@ -474,8 +578,8 @@ impl State {
         ids.len()
     }
 
-    /// Builds the top 5 most recently active chat rows for the Overview quick-jump card.
-    fn build_recent_chats(&self, now: DateTime<Utc>) -> (Vec<ChatId>, Vec<RecentChatRow>) {
+    /// Aggregates per-model chat rows by chat ID and sorts them from most to least recently active.
+    fn group_chats_by_recency(&self) -> Vec<GroupedChat<'_>> {
         let mut activity_last: HashMap<&ChatId, i64> = HashMap::new();
         for act in &self.data.activity {
             activity_last
@@ -484,49 +588,83 @@ impl State {
                 .or_insert(act.hour_ms);
         }
 
-        let mut grouped: HashMap<&ChatId, (i64, Tokens, f64, bool, Vec<&str>)> = HashMap::new();
+        /// Mutable accumulator for grouping per-model rows belonging to one chat.
+        struct ChatAccumulator<'a> {
+            last_active_at_ms: i64,
+            tokens: Tokens,
+            usd: f64,
+            has_usd: bool,
+            models: Vec<&'a str>,
+            latest_activity: Option<(i64, &'a str)>,
+        }
+
+        let mut grouped: HashMap<&ChatId, ChatAccumulator<'_>> = HashMap::new();
         for row in &self.data.chats {
-            let entry = grouped.entry(&row.chat).or_insert((
-                activity_last.get(&row.chat).copied().unwrap_or(0),
-                Tokens::default(),
-                0.0,
-                false,
-                Vec::new(),
-            ));
-            entry.0 = entry.0.max(row.last_active_at_ms);
-            entry.1 = add_tokens(entry.1, row.tokens);
+            let entry = grouped.entry(&row.chat).or_insert(ChatAccumulator {
+                last_active_at_ms: activity_last.get(&row.chat).copied().unwrap_or(0),
+                tokens: Tokens::default(),
+                usd: 0.0,
+                has_usd: false,
+                models: Vec::new(),
+                latest_activity: None,
+            });
+            entry.last_active_at_ms = entry.last_active_at_ms.max(row.last_active_at_ms);
+            entry.tokens = add_tokens(entry.tokens, row.tokens);
             if let Some(usd) = row.usd {
-                entry.2 += usd;
-                entry.3 = true;
+                entry.usd += usd;
+                entry.has_usd = true;
             }
-            if !entry.4.contains(&row.model.as_str()) {
-                entry.4.push(row.model.as_str());
+            if !entry.models.contains(&row.model.as_str()) {
+                entry.models.push(row.model.as_str());
+            }
+            if let Some(act) = row.activity.as_deref()
+                && entry
+                    .latest_activity
+                    .is_none_or(|(prev_ts, _)| row.last_active_at_ms >= prev_ts)
+            {
+                entry.latest_activity = Some((row.last_active_at_ms, act));
             }
         }
 
-        let mut sorted: Vec<(&ChatId, i64, Tokens, Option<f64>, String)> = grouped
+        let mut sorted: Vec<GroupedChat<'_>> = grouped
             .into_iter()
-            .map(|(id, (ts, tokens, usd, has_usd, models))| {
-                (id, ts, tokens, has_usd.then_some(usd), models.join(", "))
+            .map(|(id, acc)| GroupedChat {
+                id,
+                last_active_at_ms: acc.last_active_at_ms,
+                tokens: acc.tokens,
+                usd: acc.has_usd.then_some(acc.usd),
+                models: acc.models.join(", "),
+                activity: acc.latest_activity.map(|(_, status)| status),
             })
             .collect();
-        sorted.sort_by_key(|row| std::cmp::Reverse(row.1));
-
-        let mut ids = Vec::new();
-        let mut rows = Vec::new();
-        for (idx, (id, ts, tokens, usd, models)) in sorted.into_iter().take(5).enumerate() {
-            ids.push(id.clone());
-            rows.push(RecentChatRow {
-                title: chat_name(id).into(),
-                meta: format!("{} · {} · {models}", id.collector, id.client).into(),
-                last_active: relative_time(ts, now).into(),
-                tokens: compact(tokens.total()).into(),
-                usd: format_usd(usd).into(),
-                chat_index: idx as i32,
-            });
-        }
-        (ids, rows)
+        sorted.sort_by_key(|row| std::cmp::Reverse(row.last_active_at_ms));
+        sorted
     }
+}
+
+/// Builds the top 5 most recently active chat rows for the Overview quick-jump card.
+fn build_recent_chats(
+    grouped_chats: &[GroupedChat<'_>],
+    now: DateTime<Utc>,
+) -> (Vec<ChatId>, Vec<RecentChatRow>) {
+    let mut ids = Vec::new();
+    let mut rows = Vec::new();
+    for (idx, chat) in grouped_chats.iter().take(5).enumerate() {
+        ids.push(chat.id.clone());
+        rows.push(RecentChatRow {
+            title: chat_name(chat.id).into(),
+            meta: format!(
+                "{} · {} · {}",
+                chat.id.collector, chat.id.client, chat.models
+            )
+            .into(),
+            last_active: relative_time(chat.last_active_at_ms, now).into(),
+            tokens: compact(chat.tokens.total()).into(),
+            usd: format_usd(chat.usd).into(),
+            chat_index: idx as i32,
+        });
+    }
+    (ids, rows)
 }
 
 /// Builds the All-Time chart series from the earliest available day through `today`, rolling up into weekly buckets past 45 days.
@@ -675,11 +813,11 @@ fn build_trend_chart(
     (image, points, y_ticks)
 }
 
-/// Builds 7-day mini sparklines for USD value and total tokens.
-fn build_sparklines(
+/// Builds a 7-day mini sparkline for total tokens.
+fn build_token_sparkline(
     today: NaiveDate,
     daily_map: &BTreeMap<NaiveDate, BucketTotals>,
-) -> (Vec<SparkBar>, Vec<SparkBar>) {
+) -> Vec<SparkBar> {
     let start = today - Duration::days(6);
     let points: Vec<BucketTotals> = (0..7)
         .map(|i| {
@@ -689,11 +827,6 @@ fn build_sparklines(
                 .unwrap_or_default()
         })
         .collect();
-    let max_usd = points
-        .iter()
-        .map(|p| p.usd)
-        .fold(0.0_f64, f64::max)
-        .max(0.01);
     let max_tok = points
         .iter()
         .map(|p| p.tokens.total())
@@ -701,19 +834,12 @@ fn build_sparklines(
         .unwrap_or(1)
         .max(1) as f64;
 
-    let usd_bars = points
-        .iter()
-        .map(|p| SparkBar {
-            frac: (p.usd / max_usd) as f32,
-        })
-        .collect();
-    let tok_bars = points
+    points
         .iter()
         .map(|p| SparkBar {
             frac: (p.tokens.total() as f64 / max_tok) as f32,
         })
-        .collect();
-    (usd_bars, tok_bars)
+        .collect()
 }
 
 /// Converts per-model totals into the top 6 sorted horizontal share rows.

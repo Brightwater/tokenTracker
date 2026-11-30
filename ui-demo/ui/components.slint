@@ -143,6 +143,7 @@ export component ProgressBar inherits Rectangle {
 export component MetricCard inherits Card {
     in property <string> title;
     in property <string> value;
+    in property <string> value-suffix: "";
     in property <string> subtitle;
     in property <string> badge: "";
     in property <bool> badge-warn: false;
@@ -191,14 +192,28 @@ export component MetricCard inherits Card {
             spacing: Theme.space-sm;
             alignment: space-between;
 
-            Text {
-                text: root.value;
-                font-size: Theme.font-xl;
-                font-weight: 700;
-                color: Theme.text-primary;
+            HorizontalLayout {
+                spacing: 6px * Theme.scale;
                 horizontal-stretch: 1;
-                vertical-alignment: center;
-                overflow: elide;
+                alignment: start;
+
+                Text {
+                    text: root.value;
+                    font-size: Theme.font-xl;
+                    font-weight: 700;
+                    color: Theme.text-primary;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                if root.value-suffix != "": Text {
+                    text: root.value-suffix;
+                    font-size: Theme.font-xs;
+                    font-weight: 600;
+                    color: Theme.text-muted;
+                    vertical-alignment: bottom;
+                    overflow: elide;
+                }
             }
 
             if root.sparkline.length > 0: HorizontalLayout {

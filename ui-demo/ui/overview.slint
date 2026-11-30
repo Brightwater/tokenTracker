@@ -23,23 +23,27 @@ export struct RecentChatRow {
 
 export component OverviewView inherits ScrollView {
     in property <string> period-label: "Last 7 days";
-    in property <string> api-value: "$0.00";
-    in property <string> api-subtitle: "No priced usage yet";
-    in property <[SparkBar]> usd-sparkline: [];
+
+    in property <string> activity-value: "0 chats";
+    in property <string> activity-suffix: "";
+    in property <string> activity-subtitle: "Idle · No chats recorded yet";
+    in property <string> activity-badge: "";
+    in property <int> activity-chat-index: -1;
 
     in property <string> total-tokens: "0";
     in property <string> token-breakdown: "In 0 · Out 0 · Cached 0";
     in property <[SparkBar]> token-sparkline: [];
 
-    in property <string> top-sub-name: "No active subscription";
+    in property <string> top-sub-title: "CURRENT SUBSCRIPTION";
     in property <string> top-sub-value: "—";
+    in property <string> top-sub-value-suffix: "";
     in property <string> top-sub-subtitle: "Waiting for quota data";
     in property <string> top-sub-badge: "";
     in property <bool> top-sub-warn: false;
     in property <float> top-sub-progress: -1.0;
 
     in property <string> cache-rate: "—";
-    in property <string> cache-subtitle: "0 cached · 0 chats";
+    in property <string> cache-subtitle: "0 cached · 0 fresh input";
 
     in property <image> trend-image;
     in property <[TrendPoint]> trend-points: [];
@@ -50,6 +54,7 @@ export component OverviewView inherits ScrollView {
     in property <[RecentChatRow]> recent-chats: [];
 
     callback open-chat(int);
+    callback open-chats();
     callback open-subscriptions();
     callback toggle-chart-mode(bool);
     callback chart-resized(int, int);
@@ -64,10 +69,19 @@ export component OverviewView inherits ScrollView {
 
             MetricCard {
                 horizontal-stretch: 1;
-                title: "API VALUE · " + root.period-label;
-                value: root.api-value;
-                subtitle: root.api-subtitle;
-                sparkline: root.usd-sparkline;
+                interactive: true;
+                title: "CURRENT ACTIVITY";
+                value: root.activity-value;
+                value-suffix: root.activity-suffix;
+                subtitle: root.activity-subtitle;
+                badge: root.activity-badge;
+                clicked => {
+                    if root.activity-chat-index >= 0 {
+                        root.open-chat(root.activity-chat-index);
+                    } else {
+                        root.open-chats();
+                    }
+                }
             }
 
             MetricCard {
@@ -81,9 +95,10 @@ export component OverviewView inherits ScrollView {
             MetricCard {
                 horizontal-stretch: 1;
                 interactive: true;
-                title: "TOP SUBSCRIPTION";
+                title: root.top-sub-title;
                 value: root.top-sub-value;
-                subtitle: root.top-sub-name + " · " + root.top-sub-subtitle;
+                value-suffix: root.top-sub-value-suffix;
+                subtitle: root.top-sub-subtitle;
                 badge: root.top-sub-badge;
                 badge-warn: root.top-sub-warn;
                 progress: root.top-sub-progress;
