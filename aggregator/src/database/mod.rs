@@ -1,9 +1,21 @@
+pub mod dashboard;
+pub mod ingest;
+
 use std::{path::Path, time::Duration};
 
 use sqlx::{
     SqlitePool,
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
 };
+
+/// Loads a SQL file from `aggregator/sql/database/` at compile time.
+macro_rules! database_sql {
+    ($file:literal) => {
+        include_str!(concat!("../../sql/database/", $file))
+    };
+}
+
+pub(crate) const BEGIN_IMMEDIATE_SQL: &str = database_sql!("begin-immediate.sql");
 
 /// Opens the usage database with concurrent reads and a bounded wait for competing writers.
 pub async fn connect(path: &Path) -> Result<SqlitePool, sqlx::Error> {
@@ -17,15 +29,13 @@ pub async fn connect(path: &Path) -> Result<SqlitePool, sqlx::Error> {
         .max_connections(4)
         .connect_with(options)
         .await?;
-    let mut migration = pool
-        .begin_with(include_str!("../sql/database/begin-immediate.sql"))
-        .await?;
-    let version: i64 = sqlx::query_scalar(include_str!("../sql/database/schema-version.sql"))
+    let mut migration = pool.begin_with(BEGIN_IMMEDIATE_SQL).await?;
+    let version: i64 = sqlx::query_scalar(database_sql!("schema-version.sql"))
         .fetch_one(&mut *migration)
         .await?;
     match version {
         0 => {
-            sqlx::raw_sql(include_str!("../sql/schema.sql"))
+            sqlx::raw_sql(include_str!("../../sql/schema.sql"))
                 .execute(&mut *migration)
                 .await?;
         }
@@ -38,4 +48,12 @@ pub async fn connect(path: &Path) -> Result<SqlitePool, sqlx::Error> {
     }
     migration.commit().await?;
     Ok(pool)
+}
+
+/// Runs a lightweight query to verify that the database pool can serve requests.
+pub async fn health_check(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    sqlx::query(database_sql!("health-check.sql"))
+        .execute(pool)
+        .await?;
+    Ok(())
 }

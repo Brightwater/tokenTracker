@@ -27,7 +27,6 @@ erDiagram
         text model PK
         text model_provider PK
         integer observed_at_ms
-        text source_price_coverage
     }
     chat_usage_readings {
         text collector_id PK,FK
@@ -35,8 +34,6 @@ erDiagram
         integer account_id FK
         text session_id
         integer observed_at_ms
-        integer source_at_ms
-        text source_price_coverage
     }
     quota_readings {
         text collector_id PK,FK
@@ -51,8 +48,14 @@ erDiagram
 
 Fields marked `PK` together form a table’s primary key. The diagram shows selected columns. The service installs the [SQL schema](sql/schema.sql) on first start.
 
-For a backfill, the source timestamp places an event on the historical graph and the observation timestamp records when the collector saw it. Daily summaries supply a calendar date. A cumulative reading with no source time establishes a baseline at observation time.
-
-Pricing coverage describes Tokscale’s cost estimate. A missing status means the source did not establish coverage. Daily reports can flag an incomplete day even when individual model rows have unknown coverage. The dashboard can use the recorded Tokscale estimates to calculate totals and projections on demand.
+Daily summaries supply a calendar date, while quota readings can include a source timestamp alongside observation time. Daily reports can flag an incomplete day (`day_cost_is_complete = 0`). The dashboard uses recorded Tokscale estimates to calculate totals and quota attribution on demand.
 
 The aggregator derives each collector’s checkpoint from its latest chat totals, completed days, and sequence number. If the current sequence is 42, the next batch must start at 43. A competing sender with a stale checkpoint polls again. One SQLite transaction commits the usage and sequence.
+
+## Quota attribution and account identity
+
+Quota readings are reported at the subscription/account level rather than per chat. To attribute a quota increase across overlapping chats without cross-provider ambiguity:
+
+- **Explicit account links first:** `Event::Chat` accepts an optional `account` (`provider` + `provider_account_id`) which ingestion resolves into `chat_usage_readings.account_id`. When present, a chat is attributed only to that account.
+- **Single-account collector fallback:** When `chat_usage_readings.account_id` is `NULL`, the aggregator infers the account only if that collector has reported a single distinct `account_id` (with no `NULL` rows) for that provider and quota pool. If a collector reports multiple accounts for the same pool, unlinked chats are left unassigned rather than guessed.
+- **Client-based subscription matching:** Chats match a quota provider by their harness `client` (and model pool where a provider splits quota by model family, such as Antigravity's `gemini-models` vs `claude-and-gpt-models`), not by `model_provider` alone, so multiple subscriptions offering the same model do not contaminate each other.

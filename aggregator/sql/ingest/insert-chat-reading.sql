@@ -6,6 +6,7 @@ INSERT INTO chat_usage_readings (
     client,
     model,
     model_provider,
+    account_id,
     input_tokens,
     output_tokens,
     cache_read_tokens,
@@ -14,4 +15,4 @@ INSERT INTO chat_usage_readings (
     message_count,
     estimated_cost_usd
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

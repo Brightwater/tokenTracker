@@ -4,7 +4,7 @@ use axum::{
     http::StatusCode,
 };
 use token_tracker_aggregator::{database, ingest};
-use token_tracker_protocol::{Batch, Event, ModelUsage, QuotaReading, Tokens, Window};
+use token_tracker_protocol::{AccountRef, Batch, Event, ModelUsage, QuotaReading, Tokens, Window};
 
 /// Builds a quota sample with an explicit account for testing database constraints and identity.
 fn sample(percent: f64) -> Event {
@@ -114,6 +114,7 @@ async fn resume_tracks_reported_usage() {
     let chat = |input| Event::Chat {
         observed_at_ms: 1000,
         session_id: Some("session".into()),
+        account: None,
         usage: usage(input),
     };
     let append = |first_sequence, events| {
@@ -165,4 +166,62 @@ async fn database_rejects_unsupported_schema_version() {
 
     let error = database::connect(&path).await.unwrap_err();
     assert!(error.to_string().contains("unsupported schema version 2"));
+}
+
+/// Verifies that an explicit chat account reference resolves to the same account row as quota readings.
+#[tokio::test]
+async fn chat_event_resolves_explicit_account_reference() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = database::connect(&temp.path().join("accounts.db"))
+        .await
+        .unwrap();
+    let chat = Event::Chat {
+        observed_at_ms: 1000,
+        session_id: Some("session-1".into()),
+        account: Some(AccountRef {
+            provider: "openai".into(),
+            provider_account_id: "test-account".into(),
+        }),
+        usage: ModelUsage {
+            client: "codex".into(),
+            model: "gpt-5".into(),
+            provider: Some("openai".into()),
+            tokens: Tokens {
+                input: 100,
+                output: 50,
+                cache_read: 0,
+                cache_write: 0,
+                reasoning: 0,
+            },
+            message_count: 1,
+            estimated_cost_usd: Some(0.5),
+        },
+    };
+
+    let ack = ingest::append(
+        State(db.clone()),
+        Path("vm".into()),
+        Json(Batch {
+            first_sequence: 1,
+            events: vec![sample(10.0), chat],
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(ack.last_committed_sequence, 2);
+
+    let (chat_account, quota_account, account_count): (Option<i64>, Option<i64>, i64) =
+        sqlx::query_as(
+            "SELECT
+                (SELECT account_id FROM chat_usage_readings WHERE sequence_number = 2),
+                (SELECT account_id FROM quota_readings WHERE sequence_number = 1),
+                (SELECT COUNT(*) FROM accounts)",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+
+    assert!(chat_account.is_some());
+    assert_eq!(chat_account, quota_account);
+    assert_eq!(account_count, 1);
 }

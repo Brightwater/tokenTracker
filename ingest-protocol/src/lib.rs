@@ -33,12 +33,20 @@ pub struct ChatTotal {
     pub message_count: i64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+pub struct AccountRef {
+    pub provider: String,
+    pub provider_account_id: String,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Event {
     Chat {
         observed_at_ms: i64,
         session_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<AccountRef>,
         usage: ModelUsage,
     },
     Day {

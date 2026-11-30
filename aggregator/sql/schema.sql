@@ -1,15 +1,12 @@
 -- Initial schema. Timestamps are Unix milliseconds in UTC. observed_at_ms is the
--- collector's scan time. source_at_ms is the source event time, when supplied.
--- source_price_coverage records how much usage the source could price:
--- full, partial, none, or NULL when unknown. Keep Tokscale's estimated USD cost
--- alongside its source reading so the aggregator can calculate dashboard totals.
+-- collector's scan time. Keep Tokscale's estimated USD cost alongside its source
+-- reading so the aggregator can calculate dashboard totals.
 
 -- Each collector assigns consecutive event numbers starting at 1 across all event types.
 -- Ingestion reads the checkpoint inside a write transaction, skips committed numbers,
 -- and accepts only the next consecutive events. Commit their rows and checkpoint together.
 CREATE TABLE IF NOT EXISTS collectors (
     collector_id TEXT PRIMARY KEY NOT NULL,
-    machine_name TEXT,
     last_committed_sequence INTEGER NOT NULL DEFAULT 0 CHECK (last_committed_sequence >= 0)
 );
 
@@ -27,7 +24,6 @@ CREATE TABLE IF NOT EXISTS chat_usage_readings (
     collector_id TEXT NOT NULL REFERENCES collectors,
     sequence_number INTEGER NOT NULL CHECK (sequence_number >= 1),
     observed_at_ms INTEGER NOT NULL,
-    source_at_ms INTEGER,
     client TEXT NOT NULL,
     session_id TEXT,
     model TEXT NOT NULL,
@@ -39,7 +35,6 @@ CREATE TABLE IF NOT EXISTS chat_usage_readings (
     cache_write_tokens INTEGER NOT NULL CHECK (cache_write_tokens >= 0),
     reasoning_tokens INTEGER NOT NULL CHECK (reasoning_tokens >= 0),
     message_count INTEGER NOT NULL CHECK (message_count >= 0),
-    source_price_coverage TEXT CHECK (source_price_coverage IN ('full', 'partial', 'none')),
     estimated_cost_usd REAL,
     PRIMARY KEY (collector_id, sequence_number)
 );
@@ -64,7 +59,6 @@ CREATE TABLE IF NOT EXISTS daily_model_usage (
     cache_write_tokens INTEGER NOT NULL CHECK (cache_write_tokens >= 0),
     reasoning_tokens INTEGER NOT NULL CHECK (reasoning_tokens >= 0),
     message_count INTEGER NOT NULL CHECK (message_count >= 0),
-    source_price_coverage TEXT CHECK (source_price_coverage IN ('full', 'partial', 'none')),
     day_cost_is_complete INTEGER CHECK (day_cost_is_complete IN (0, 1)), -- whole source day
     estimated_cost_usd REAL,
     PRIMARY KEY (collector_id, usage_date, client, model, model_provider)

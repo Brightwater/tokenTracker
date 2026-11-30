@@ -1,0 +1,237 @@
+use sqlx::{Row, SqliteConnection, SqlitePool, sqlite::SqliteRow};
+use token_tracker_protocol::{
+    Tokens,
+    dashboard::{ChatActivity, ChatId, ChatModel, DailyModel},
+};
+
+/// Loads a SQL file from `aggregator/sql/dashboard/` at compile time.
+macro_rules! dashboard_sql {
+    ($file:literal) => {
+        include_str!(concat!("../../sql/dashboard/", $file))
+    };
+}
+
+/// Distinguishes connection readiness failures from snapshot query failures.
+pub enum SnapshotError {
+    Unavailable(sqlx::Error),
+    Query(sqlx::Error),
+}
+
+/// Result of loading a consistent dashboard snapshot against an optional client revision.
+pub enum Snapshot {
+    NotModified,
+    Data(SnapshotData),
+}
+
+/// Raw database rows loaded within one consistent read transaction for the dashboard.
+pub struct SnapshotData {
+    pub revision: i64,
+    pub collectors: i64,
+    pub chats: Vec<ChatModel>,
+    pub days: Vec<DailyModel>,
+    pub activity: Vec<ChatActivity>,
+    pub quota: Vec<QuotaSample>,
+    pub quota_history: Vec<QuotaHistoryRow>,
+    pub collector_accounts: Vec<CollectorAccountRow>,
+    pub chat_deltas: Vec<ChatDeltaRow>,
+}
+
+/// One recent quota sample row before formatting its display account label.
+pub struct QuotaSample {
+    pub provider: String,
+    pub account_id: Option<i64>,
+    pub provider_account_id: Option<String>,
+    pub quota_collector_id: Option<String>,
+    pub window: String,
+    pub limit: String,
+    pub time_ms: i64,
+    pub reset_ms: Option<i64>,
+    pub used: f64,
+}
+
+/// One raw quota reading within the estimation lookback window.
+pub struct QuotaHistoryRow {
+    pub collector_id: String,
+    pub provider: String,
+    pub account_id: Option<i64>,
+    pub provider_account_id: Option<String>,
+    pub limiter: String,
+    pub window_name: String,
+    pub time_ms: i64,
+    pub resets_at_ms: Option<i64>,
+    pub used_percent: f64,
+}
+
+/// One distinct `(collector, provider, account)` combination ever observed in `quota_readings`.
+pub struct CollectorAccountRow {
+    pub collector_id: String,
+    pub provider: String,
+    pub account_id: Option<i64>,
+    pub provider_account_id: Option<String>,
+}
+
+/// One changed chat reading within the estimation lookback window, paired with its prior totals.
+pub struct ChatDeltaRow {
+    pub collector_id: String,
+    pub client: String,
+    pub session_id: Option<String>,
+    pub model: String,
+    pub model_provider: Option<String>,
+    pub account_id: Option<i64>,
+    pub observed_at_ms: i64,
+    pub total_tokens: i64,
+    pub prior_tokens: Option<i64>,
+    pub cost_delta: Option<f64>,
+}
+
+/// Loads one consistent dashboard snapshot unless the database revision matches `cached_revision`.
+pub async fn load_snapshot(
+    pool: &SqlitePool,
+    cached_revision: Option<i64>,
+) -> Result<Snapshot, SnapshotError> {
+    let mut tx = pool.begin().await.map_err(SnapshotError::Unavailable)?;
+
+    let revision: i64 = sqlx::query_scalar(dashboard_sql!("revision.sql"))
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(SnapshotError::Unavailable)?;
+
+    if cached_revision == Some(revision) {
+        return Ok(Snapshot::NotModified);
+    }
+
+    let data = query_snapshot(&mut tx, revision)
+        .await
+        .map_err(SnapshotError::Query)?;
+    tx.commit().await.map_err(SnapshotError::Query)?;
+    Ok(Snapshot::Data(data))
+}
+
+/// Runs all dashboard snapshot queries inside the caller's read transaction.
+async fn query_snapshot(
+    db: &mut SqliteConnection,
+    revision: i64,
+) -> Result<SnapshotData, sqlx::Error> {
+    let collectors = sqlx::query_scalar(dashboard_sql!("collector-count.sql"))
+        .fetch_one(&mut *db)
+        .await?;
+
+    let chats = sqlx::query(dashboard_sql!("latest-chats.sql"))
+        .map(|row: SqliteRow| ChatModel {
+            chat: chat_id(&row),
+            model: row.get("model"),
+            provider: row.get("model_provider"),
+            tokens: token_counts(&row),
+            messages: row.get("message_count"),
+            usd: row.get("estimated_cost_usd"),
+        })
+        .fetch_all(&mut *db)
+        .await?;
+
+    let days = sqlx::query(dashboard_sql!("daily-model-usage.sql"))
+        .map(|row: SqliteRow| DailyModel {
+            date: row.get("usage_date"),
+            model: row.get("model"),
+            tokens: token_counts(&row),
+        })
+        .fetch_all(&mut *db)
+        .await?;
+
+    let activity = sqlx::query(dashboard_sql!("chat-activity.sql"))
+        .map(|row: SqliteRow| ChatActivity {
+            chat: chat_id(&row),
+            model: row.get("model"),
+            hour_ms: row.get("hour_ms"),
+            tokens: token_counts(&row),
+        })
+        .fetch_all(&mut *db)
+        .await?;
+
+    let quota = sqlx::query(dashboard_sql!("quota-samples.sql"))
+        .map(|row: SqliteRow| QuotaSample {
+            provider: row.get("provider"),
+            account_id: row.get("account_id"),
+            provider_account_id: row.get("provider_account_id"),
+            quota_collector_id: row.get("quota_collector_id"),
+            window: row.get("window_name"),
+            limit: row.get("limiter"),
+            time_ms: row.get("time_ms"),
+            reset_ms: row.get("resets_at_ms"),
+            used: row.get("used_percent"),
+        })
+        .fetch_all(&mut *db)
+        .await?;
+
+    let quota_history = sqlx::query(dashboard_sql!("quota-history.sql"))
+        .map(|row: SqliteRow| QuotaHistoryRow {
+            collector_id: row.get("collector_id"),
+            provider: row.get("provider"),
+            account_id: row.get("account_id"),
+            provider_account_id: row.get("provider_account_id"),
+            limiter: row.get("limiter"),
+            window_name: row.get("window_name"),
+            time_ms: row.get("time_ms"),
+            resets_at_ms: row.get("resets_at_ms"),
+            used_percent: row.get("used_percent"),
+        })
+        .fetch_all(&mut *db)
+        .await?;
+
+    let collector_accounts = sqlx::query(dashboard_sql!("collector-accounts.sql"))
+        .map(|row: SqliteRow| CollectorAccountRow {
+            collector_id: row.get("collector_id"),
+            provider: row.get("provider"),
+            account_id: row.get("account_id"),
+            provider_account_id: row.get("provider_account_id"),
+        })
+        .fetch_all(&mut *db)
+        .await?;
+
+    let chat_deltas = sqlx::query(dashboard_sql!("chat-deltas.sql"))
+        .map(|row: SqliteRow| ChatDeltaRow {
+            collector_id: row.get("collector_id"),
+            client: row.get("client"),
+            session_id: row.get("session_id"),
+            model: row.get("model"),
+            model_provider: row.get("model_provider"),
+            account_id: row.get("account_id"),
+            observed_at_ms: row.get("observed_at_ms"),
+            total_tokens: row.get("total_tokens"),
+            prior_tokens: row.get("prior_tokens"),
+            cost_delta: row.get("cost_delta"),
+        })
+        .fetch_all(&mut *db)
+        .await?;
+
+    Ok(SnapshotData {
+        revision,
+        collectors,
+        chats,
+        days,
+        activity,
+        quota,
+        quota_history,
+        collector_accounts,
+        chat_deltas,
+    })
+}
+
+/// Identifies a conversation within its collector and agent client.
+fn chat_id(row: &SqliteRow) -> ChatId {
+    ChatId {
+        collector: row.get("collector_id"),
+        client: row.get("client"),
+        session: row.get("session_id"),
+    }
+}
+
+/// Reads Tokscale's five additive token categories from a SQLite row.
+fn token_counts(row: &SqliteRow) -> Tokens {
+    Tokens {
+        input: row.get("input_tokens"),
+        output: row.get("output_tokens"),
+        cache_read: row.get("cache_read_tokens"),
+        cache_write: row.get("cache_write_tokens"),
+        reasoning: row.get("reasoning_tokens"),
+    }
+}

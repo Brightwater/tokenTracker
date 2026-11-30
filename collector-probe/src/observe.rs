@@ -49,6 +49,7 @@ pub fn scan(
             emit(Event::Chat {
                 observed_at_ms: now,
                 session_id: row.session_id,
+                account: None,
                 usage,
             })?;
         }

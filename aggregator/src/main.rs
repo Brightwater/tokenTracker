@@ -5,27 +5,38 @@ use token_tracker_aggregator::{
     database, routes,
 };
 use tokio::net::TcpListener;
+use tracing::info;
+use tracing_subscriber::EnvFilter;
 
 /// Runs the aggregator HTTP service until the operating system requests shutdown.
 fn main() -> Result<(), Box<dyn Error>> {
+    init_logging();
     let config = config::load()?;
     run(config)
+}
+
+/// Initializes stdout logging with `RUST_LOG` overrides and an info default for this service.
+fn init_logging() {
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("token_tracker_aggregator=info,warn"));
+    tracing_subscriber::fmt().with_env_filter(filter).init();
 }
 
 /// Opens the database, serves requests, and closes the pool after HTTP shutdown.
 #[tokio::main]
 async fn run(config: Config) -> Result<(), Box<dyn Error>> {
+    let pool = database::connect(&config.database_path).await?;
     let listener = TcpListener::bind(config.listen_address).await?;
     let shutdown = shutdown_signal()?;
-    let pool = database::connect(&config.database_path).await?;
     let app = routes::router(pool.clone());
 
-    eprintln!("Aggregator listening on http://{}", listener.local_addr()?);
+    info!(address = %listener.local_addr()?, "aggregator listening");
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown)
         .await?;
 
     pool.close().await;
+    info!("aggregator shut down cleanly");
     Ok(())
 }
 

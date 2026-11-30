@@ -4,19 +4,9 @@ use chrono::{DateTime, Utc};
 use std::collections::BTreeMap;
 use token_tracker_protocol::dashboard::{ChatId, ChatModel};
 
-/// Labels a chat with its supplied session identifier, shortening timestamped rollout names.
-fn chat_name(chat: &ChatId) -> String {
-    let Some(id) = &chat.session else {
-        return "Unidentified session".into();
-    };
-    if let Some(timestamp) = id.strip_prefix("rollout-").and_then(|s| s.get(..19))
-        && let Ok(time) = chrono::NaiveDateTime::parse_from_str(timestamp, "%Y-%m-%dT%H-%M-%S")
-    {
-        let char_count = id.chars().count();
-        let suffix: String = id.chars().skip(char_count.saturating_sub(8)).collect();
-        return format!("{}   ·   {}", time.format("%b %d, %H:%M"), suffix);
-    }
-    id.clone()
+/// Labels a chat with its supplied session identifier or a fallback when missing.
+fn chat_name(chat: &ChatId) -> &str {
+    chat.session.as_deref().unwrap_or("Unidentified session")
 }
 
 /// Formats the API-equivalent value of the priced rows in a selection.

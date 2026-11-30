@@ -1,4 +1,4 @@
-use crate::{Result, observe, tokscale, watcher};
+use crate::{Result, config, observe, tokscale, watcher};
 use reqwest::blocking::Client;
 use std::{
     env, mem,
@@ -13,6 +13,7 @@ use std::{
 use token_tracker_protocol::{Batch, Checkpoint, Event, MAX_BATCH, Resume};
 use tokio::runtime::Runtime;
 use tokscale_core::BucketTimezone;
+use tracing::{info, warn};
 
 const RETRY: Duration = Duration::from_secs(10);
 const IDLE_POLL: Duration = Duration::from_secs(60);
@@ -32,33 +33,75 @@ pub fn run(continuous: bool) -> Result<()> {
         return Err("invalid collector ID".into());
     }
 
-    let base =
-        env::var("TOKEN_TRACKER_AGGREGATOR_URL").unwrap_or_else(|_| "http://127.0.0.1:8787".into());
-    let mut url = reqwest::Url::parse(&base)?;
-    url.path_segments_mut()
-        .map_err(|_| "invalid aggregator URL")?
-        .pop_if_empty()
-        .extend(["v2", "collectors", &id]);
-
     let client = Client::builder().timeout(Duration::from_secs(30)).build()?;
     let runtime = Runtime::new()?;
+    let mut active_endpoint = None;
     loop {
-        let result = connected(&runtime, &client, url.as_str(), continuous);
+        let result = match collector_endpoint(&id) {
+            Ok(endpoint) => {
+                if active_endpoint.as_deref() != Some(endpoint.as_str()) {
+                    info!(collector_id = %id, endpoint = %endpoint, continuous, "collector starting");
+                    active_endpoint = Some(endpoint.clone());
+                }
+                connected(&runtime, &client, &id, &endpoint, continuous)
+            }
+            Err(err) => Err(err),
+        };
         if !continuous {
             return result;
         }
-        if let Err(err) = result {
-            eprintln!(
-                "Collector {id}: {err}. Polling again in {} seconds.",
-                RETRY.as_secs()
-            );
+        match result {
+            Ok(()) => continue,
+            Err(err) => {
+                warn!(
+                    collector_id = %id,
+                    error = %err,
+                    retry_seconds = RETRY.as_secs(),
+                    "collector sync failed, retrying"
+                );
+            }
         }
         thread::sleep(RETRY);
     }
 }
 
+/// Builds the collector's base API endpoint from the currently configured aggregator URL.
+fn collector_endpoint(id: &str) -> Result<String> {
+    let mut url = config::load_aggregator_url()?.url;
+    url.path_segments_mut()
+        .map_err(|()| "invalid aggregator URL")?
+        .pop_if_empty()
+        .extend(["v2", "collectors", id]);
+    Ok(url.into())
+}
+
+/// Checks whether the configured aggregator URL changed since this connection started.
+fn endpoint_changed(id: &str, current: &str) -> bool {
+    match collector_endpoint(id) {
+        Ok(next) if next != current => {
+            info!(
+                previous = current,
+                next = %next,
+                "aggregator URL changed, reconnecting"
+            );
+            true
+        }
+        Ok(_) => false,
+        Err(err) => {
+            warn!(error = %err, "ignoring invalid updated aggregator URL");
+            false
+        }
+    }
+}
+
 /// Starts source discovery only after the server responds and drops all watches on a failed poll or upload.
-fn connected(runtime: &Runtime, client: &Client, endpoint: &str, continuous: bool) -> Result<()> {
+fn connected(
+    runtime: &Runtime,
+    client: &Client,
+    id: &str,
+    endpoint: &str,
+    continuous: bool,
+) -> Result<()> {
     let mut remote = poll(client, endpoint)?;
     if !continuous {
         let sequence = sync(runtime, client, endpoint, &remote)?;
@@ -94,14 +137,20 @@ fn connected(runtime: &Runtime, client: &Client, endpoint: &str, continuous: boo
             if events.recv_timeout(wait).is_ok() {
                 thread::sleep(Duration::from_secs(2));
                 let _ = events.try_recv();
+                if endpoint_changed(id, endpoint) {
+                    return Ok(());
+                }
                 break;
             }
-            let revision = client
-                .get(format!("{endpoint}/revision"))
+            if endpoint_changed(id, endpoint) {
+                return Ok(());
+            }
+            let checkpoint = client
+                .get(format!("{endpoint}/checkpoint"))
                 .send()?
                 .error_for_status()?
                 .json::<Checkpoint>()?;
-            if revision.last_committed_sequence != sequence || timezone.today() != day {
+            if checkpoint.last_committed_sequence != sequence || timezone.today() != day {
                 break;
             }
         }
@@ -118,7 +167,7 @@ fn sample_quota(client: &Client, endpoint: &str, mut sequence: i64) -> Result<i6
     let readings = match tokscale::quota_readings() {
         Ok(readings) => readings,
         Err(err) => {
-            eprintln!("Skipping quota sample: {err}");
+            warn!(error = %err, "skipping quota sample");
             return Ok(sequence);
         }
     };
@@ -138,7 +187,7 @@ fn sample_quota(client: &Client, endpoint: &str, mut sequence: i64) -> Result<i6
 /// Fetches the aggregator's committed chat totals and completed days.
 fn poll(client: &Client, endpoint: &str) -> Result<Resume> {
     Ok(client
-        .get(format!("{endpoint}/checkpoint"))
+        .get(format!("{endpoint}/resume"))
         .send()?
         .error_for_status()?
         .json()?)
@@ -167,7 +216,7 @@ fn sync(runtime: &Runtime, client: &Client, endpoint: &str, remote: &Resume) -> 
     Ok(sequence)
 }
 
-/// Appends against the last confirmed server revision and checks the acknowledgement.
+/// Appends against the last confirmed server checkpoint and checks the acknowledgement.
 fn post(client: &Client, endpoint: &str, sequence: i64, events: Vec<Event>) -> Result<i64> {
     let expected = sequence
         .checked_add(events.len() as i64)

@@ -13,7 +13,7 @@ async fn apportions_overlapping_quota_by_cost_growth() {
     let db = database::connect(&temp.path().join("quota.db"))
         .await
         .unwrap();
-    sqlx::raw_sql("INSERT INTO collectors VALUES ('vm',NULL,12);
+    sqlx::raw_sql("INSERT INTO collectors VALUES ('vm',12);
         INSERT INTO accounts VALUES (1,'Demo','test');
         WITH samples(seq,seconds,pct) AS (VALUES (1,-60,40),(7,-30,50),(12,0,55))
         INSERT INTO quota_readings(collector_id,sequence_number,observed_at_ms,provider,account_id,window_name,resets_at_ms,used_percent)
@@ -48,7 +48,7 @@ async fn overview_counts_latest_totals_and_only_observed_growth() {
         .await
         .unwrap();
     sqlx::raw_sql(
-        "INSERT INTO collectors VALUES ('vm',NULL,3),('laptop',NULL,1);
+        "INSERT INTO collectors VALUES ('vm',3),('laptop',1);
         INSERT INTO chat_usage_readings
           (collector_id,sequence_number,observed_at_ms,client,session_id,model,input_tokens,
            output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,message_count)
@@ -91,7 +91,7 @@ async fn attributes_increase_after_idle_gap_and_reset_jitter() {
         .await
         .unwrap();
     sqlx::raw_sql(
-        "INSERT INTO collectors VALUES ('vm', NULL, 4);
+        "INSERT INTO collectors VALUES ('vm', 4);
         INSERT INTO accounts VALUES (1, 'Codex', 'account-1');
         INSERT INTO quota_readings
             (collector_id, sequence_number, observed_at_ms, provider, account_id, window_name, resets_at_ms, used_percent)
@@ -129,7 +129,7 @@ async fn maps_antigravity_models_to_separate_quota_groups() {
         .await
         .unwrap();
     sqlx::raw_sql(
-        "INSERT INTO collectors VALUES ('vm', NULL, 20);
+        "INSERT INTO collectors VALUES ('vm', 20);
         INSERT INTO accounts VALUES
             (1, 'Antigravity', 'gemini-models'),
             (2, 'Antigravity', 'claude-and-gpt-models'),

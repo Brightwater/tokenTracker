@@ -13,6 +13,7 @@ use tokscale_core::{
     ClientId,
     scanner::{ScannerSettings, built_in_extra_scan_paths_for, extra_scan_paths_for},
 };
+use tracing::warn;
 
 pub struct Sources {
     roots: Vec<PathBuf>,
@@ -70,7 +71,7 @@ pub fn subscribe(
             }
             Err(error) => {
                 refresh.store(true, Ordering::Relaxed);
-                eprintln!("Filesystem notification failed: {error}");
+                warn!(error = %error, "filesystem notification failed, scheduling watcher refresh");
                 true
             }
         };

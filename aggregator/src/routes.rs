@@ -11,9 +11,9 @@ pub fn router(pool: SqlitePool) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/v1/dashboard", get(crate::dashboard::get))
-        .route("/v2/collectors/{id}/checkpoint", get(crate::ingest::resume))
+        .route("/v2/collectors/{id}/resume", get(crate::ingest::resume))
         .route(
-            "/v2/collectors/{id}/revision",
+            "/v2/collectors/{id}/checkpoint",
             get(crate::ingest::checkpoint),
         )
         .route("/v2/collectors/{id}/events", post(crate::ingest::append))
@@ -22,8 +22,7 @@ pub fn router(pool: SqlitePool) -> Router {
 
 /// Reports whether the service can complete a database query.
 async fn health(State(pool): State<SqlitePool>) -> Result<&'static str, StatusCode> {
-    sqlx::query(include_str!("../sql/database/health-check.sql"))
-        .execute(&pool)
+    crate::database::health_check(&pool)
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     Ok("ok\n")
