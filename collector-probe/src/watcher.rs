@@ -20,6 +20,13 @@ pub struct Sources {
     opencode: PathBuf,
 }
 
+impl Sources {
+    /// Returns the absolute client scan root directories discovered for this host.
+    pub fn roots(&self) -> &[PathBuf] {
+        &self.roots
+    }
+}
+
 /// Resolves source directories using the same home and client settings as the report scanner.
 pub fn sources(settings: &ScannerSettings) -> Result<Sources> {
     let home = tokscale_core::paths::home_dir().ok_or("cannot locate home directory")?;

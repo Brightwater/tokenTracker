@@ -115,6 +115,7 @@ async fn resume_tracks_reported_usage() {
     };
     let chat = |input| Event::Chat {
         observed_at_ms: 1000,
+        source_at_ms: Some(900),
         session_id: Some("session".into()),
         account: None,
         usage: usage(input),
@@ -150,7 +151,9 @@ async fn resume_tracks_reported_usage() {
     let remote = ingest::resume(State(app_state), id()).await.unwrap();
     assert_eq!(remote.last_committed_sequence, 3);
     assert_eq!(remote.chats.len(), 1);
-    assert_eq!(remote.chats.iter().next().unwrap().tokens.input, 10);
+    let resumed_chat = remote.chats.iter().next().unwrap();
+    assert_eq!(resumed_chat.tokens.input, 10);
+    assert_eq!(resumed_chat.source_at_ms, Some(900));
     assert!(remote.completed_days.contains("2026-11-25"));
 }
 
@@ -179,6 +182,7 @@ async fn chat_event_resolves_explicit_account_reference() {
         .unwrap();
     let chat = Event::Chat {
         observed_at_ms: 1000,
+        source_at_ms: None,
         session_id: Some("session-1".into()),
         account: Some(AccountRef {
             provider: "openai".into(),

@@ -363,20 +363,22 @@ async fn dashboard_reports_chat_recency_daily_usd_and_collector_statuses() {
     .unwrap();
 
     sqlx::raw_sql(
-        "INSERT INTO collectors (collector_id, last_committed_sequence) VALUES ('online-box', 2), ('offline-box', 1);
+        "INSERT INTO collectors (collector_id, last_committed_sequence) VALUES ('online-box', 4), ('offline-box', 2);
          INSERT INTO chat_usage_readings (
-             collector_id, sequence_number, observed_at_ms, client, session_id, model,
+             collector_id, sequence_number, observed_at_ms, source_at_ms, client, session_id, model,
              model_provider, input_tokens, output_tokens, cache_read_tokens,
              cache_write_tokens, reasoning_tokens, message_count, estimated_cost_usd
          ) VALUES
-             ('online-box', 1, (unixepoch() - 600) * 1000, 'antigravity-cli', 'recent-chat', 'gemini-4-neon', 'google', 1000, 100, 0, 0, 0, 1, NULL),
-             ('offline-box', 1, (unixepoch() - 3600) * 1000, 'antigravity-cli', 'stale-chat', 'gemini-4-neon', 'google', 1000, 100, 0, 0, 0, 1, NULL);
+             ('online-box', 1, (unixepoch() - 7200) * 1000, (unixepoch() - 600) * 1000, 'antigravity-cli', 'recent-chat', 'gemini-4-neon', 'google', 1000, 100, 0, 0, 0, 1, NULL),
+             ('online-box', 2, (unixepoch() - 7200) * 1000, NULL, 'codex', 'rollout-2026-11-04T21-55-15-abc', 'gemini-4-neon', 'google', 500, 50, 0, 0, 0, 1, NULL),
+             ('online-box', 3, (unixepoch() - 7200) * 1000, NULL, 'antigravity-cli', 'backfilled-uuid', 'gemini-4-neon', 'google', 200, 20, 0, 0, 0, 1, NULL),
+             ('offline-box', 1, (unixepoch() - 3600) * 1000, (unixepoch() - 3600) * 1000, 'antigravity-cli', 'stale-chat', 'gemini-4-neon', 'google', 1000, 100, 0, 0, 0, 1, NULL);
          INSERT INTO daily_model_usage (
              collector_id, sequence_number, usage_date, observed_at_ms, client, model,
              model_provider, input_tokens, output_tokens, cache_read_tokens,
              cache_write_tokens, reasoning_tokens, message_count
          ) VALUES
-             ('online-box', 2, date('now'), (unixepoch() - 600) * 1000, 'antigravity-cli', 'gemini-4-neon', 'google', 1000000, 500000, 0, 0, 0, 5);",
+             ('online-box', 4, date('now'), (unixepoch() - 600) * 1000, 'antigravity-cli', 'gemini-4-neon', 'google', 1000000, 500000, 0, 0, 0, 5);",
     )
     .execute(&db)
     .await
@@ -403,7 +405,20 @@ async fn dashboard_reports_chat_recency_daily_usd_and_collector_statuses() {
         .iter()
         .find(|c| c.chat.session.as_deref() == Some("stale-chat"))
         .unwrap();
+    let rollout = data
+        .chats
+        .iter()
+        .find(|c| c.chat.session.as_deref() == Some("rollout-2026-11-04T21-55-15-abc"))
+        .unwrap();
+    let backfilled = data
+        .chats
+        .iter()
+        .find(|c| c.chat.session.as_deref() == Some("backfilled-uuid"))
+        .unwrap();
     assert!(recent.last_active_at_ms > stale.last_active_at_ms);
+    // 2026-11-04T21:55:15Z = 1793829315000 ms
+    assert_eq!(rollout.last_active_at_ms, 1_793_829_315_000);
+    assert_eq!(backfilled.last_active_at_ms, 0);
 
     // 1M input ($2) + 0.5M output ($6) = $8.00.
     assert_eq!(data.days.len(), 1);
@@ -422,6 +437,6 @@ async fn dashboard_reports_chat_recency_daily_usd_and_collector_statuses() {
         .unwrap();
     assert!(online.online);
     assert!(!offline.online);
-    assert_eq!(online.chats, 1);
+    assert_eq!(online.chats, 3);
     assert_eq!(offline.chats, 1);
 }

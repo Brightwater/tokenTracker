@@ -62,6 +62,7 @@ pub async fn resume(pool: &SqlitePool, collector_id: &str) -> Result<Resume, sql
             model: row.get("model"),
             provider: row.get("model_provider"),
             message_count: row.get("message_count"),
+            source_at_ms: row.get("source_at_ms"),
             tokens: Tokens {
                 input: row.get("input_tokens"),
                 output: row.get("output_tokens"),
@@ -131,6 +132,7 @@ async fn store_event(
     match event {
         Event::Chat {
             observed_at_ms,
+            source_at_ms,
             session_id,
             account,
             usage,
@@ -140,6 +142,7 @@ async fn store_event(
                 .bind(collector_id)
                 .bind(seq)
                 .bind(observed_at_ms)
+                .bind(source_at_ms)
                 .bind(session_id)
                 .bind(usage.client)
                 .bind(usage.model)

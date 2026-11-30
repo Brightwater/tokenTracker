@@ -44,11 +44,19 @@ pub async fn connect(path: &Path) -> Result<SqlitePool, sqlx::Error> {
             sqlx::raw_sql(database_sql!("migrate-v3-to-v4.sql"))
                 .execute(&mut *migration)
                 .await?;
+            sqlx::raw_sql(database_sql!("migrate-v4-to-v5.sql"))
+                .execute(&mut *migration)
+                .await?;
         }
-        4 => {}
+        4 => {
+            sqlx::raw_sql(database_sql!("migrate-v4-to-v5.sql"))
+                .execute(&mut *migration)
+                .await?;
+        }
+        5 => {}
         _ => {
             return Err(sqlx::Error::Protocol(format!(
-                "unsupported schema version {version}; expected 0, 3, or 4"
+                "unsupported schema version {version}; expected 0, 3, 4, or 5"
             )));
         }
     }

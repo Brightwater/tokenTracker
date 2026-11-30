@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS chat_usage_readings (
     collector_id TEXT NOT NULL REFERENCES collectors,
     sequence_number INTEGER NOT NULL CHECK (sequence_number >= 1),
     observed_at_ms INTEGER NOT NULL,
+    source_at_ms INTEGER,
     client TEXT NOT NULL,
     session_id TEXT,
     model TEXT NOT NULL,
@@ -96,4 +97,4 @@ CREATE TABLE IF NOT EXISTS model_prices (
     updated_at_ms INTEGER NOT NULL
 );
 
-PRAGMA user_version = 4;
+PRAGMA user_version = 5;

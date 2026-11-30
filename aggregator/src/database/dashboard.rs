@@ -147,14 +147,18 @@ async fn query_snapshot(
         .await?;
 
     let chats = sqlx::query(dashboard_sql!("latest-chats.sql"))
-        .map(|row: SqliteRow| ChatModel {
-            chat: chat_id(&row),
-            model: row.get("model"),
-            provider: row.get("model_provider"),
-            tokens: token_counts(&row),
-            messages: row.get("message_count"),
-            usd: row.get("estimated_cost_usd"),
-            last_active_at_ms: row.get("observed_at_ms"),
+        .map(|row: SqliteRow| {
+            let chat = chat_id(&row);
+            let last_active_at_ms = resolve_last_active_at_ms(&row, chat.session.as_deref());
+            ChatModel {
+                chat,
+                model: row.get("model"),
+                provider: row.get("model_provider"),
+                tokens: token_counts(&row),
+                messages: row.get("message_count"),
+                usd: row.get("estimated_cost_usd"),
+                last_active_at_ms,
+            }
         })
         .fetch_all(&mut *db)
         .await?;
@@ -282,4 +286,60 @@ fn token_counts(row: &SqliteRow) -> Tokens {
         cache_write: row.get("cache_write_tokens"),
         reasoning: row.get("reasoning_tokens"),
     }
+}
+
+/// Resolves a chat's last-active timestamp from file mtime, post-backfill scan time, or Codex rollout ID.
+fn resolve_last_active_at_ms(row: &SqliteRow, session_id: Option<&str>) -> i64 {
+    if let Some(source_at_ms) = row.get::<Option<i64>, _>("source_at_ms")
+        && source_at_ms > 0
+    {
+        return source_at_ms;
+    }
+    let observed_at_ms: i64 = row.get("observed_at_ms");
+    let first_observed_at_ms: i64 = row.get("first_observed_at_ms");
+    if observed_at_ms > first_observed_at_ms {
+        return observed_at_ms;
+    }
+    session_id.and_then(parse_rollout_timestamp_ms).unwrap_or(0)
+}
+
+/// Parses Codex's `rollout-YYYY-MM-DDTHH-MM-SS-...` session prefix into UTC Unix milliseconds.
+fn parse_rollout_timestamp_ms(session_id: &str) -> Option<i64> {
+    let rest = session_id.strip_prefix("rollout-")?;
+    if rest.len() < 19 {
+        return None;
+    }
+    let b = rest.as_bytes();
+    if b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b'-' || b[16] != b'-' {
+        return None;
+    }
+    let year: i64 = rest[0..4].parse().ok()?;
+    let month: u32 = rest[5..7].parse().ok()?;
+    let day: u32 = rest[8..10].parse().ok()?;
+    let hour: i64 = rest[11..13].parse().ok()?;
+    let minute: i64 = rest[14..16].parse().ok()?;
+    let second: i64 = rest[17..19].parse().ok()?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&minute)
+        || !(0..=59).contains(&second)
+    {
+        return None;
+    }
+    let days = days_from_civil(year, month, day);
+    let secs = days * 86_400 + hour * 3_600 + minute * 60 + second;
+    Some(secs * 1_000)
+}
+
+/// Converts a Gregorian `(year, month, day)` date to days since 1970-01-01 using Howard Hinnant's algorithm.
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = (y - era * 400) as u64;
+    let m = month as u64;
+    let d = day as u64;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe as i64 - 719_468
 }
