@@ -390,6 +390,7 @@ fn parse_agy_statusline(payload: &AgyStatuslinePayload, now_ms: i64) -> Vec<Quot
             .reset_time
             .as_deref()
             .and_then(parse_rfc3339_ms)
+            .filter(|ms| *ms > 0)
             .or_else(|| {
                 bucket
                     .reset_in_seconds
@@ -431,7 +432,13 @@ fn classify_agy_bucket(key: &str, email: Option<&str>) -> (Option<String>, Strin
     let lower = key.to_ascii_lowercase();
     let pool = if lower.contains("gemini") {
         Some("gemini-models".to_owned())
-    } else if lower.contains("claude") || lower.contains("gpt") {
+    } else if lower.contains("claude")
+        || lower.contains("gpt")
+        || lower.contains("3p")
+        || lower.contains("third")
+        || lower.contains("partner")
+        || lower.contains("other")
+    {
         Some("claude-and-gpt-models".to_owned())
     } else {
         email
@@ -618,6 +625,10 @@ mod tests {
                     "reset_time": "2026-07-06T07:50:32Z",
                     "reset_in_seconds": 560580
                 },
+                "3p-5h": {
+                    "remaining_fraction": 1.0,
+                    "reset_time": "1970-01-01T00:00:00Z"
+                },
                 "claude-weekly": {
                     "remaining_fraction": 0.60,
                     "reset_in_seconds": 500000
@@ -634,9 +645,16 @@ mod tests {
             .find(|r| r.provider_account_id.as_deref() == Some("claude-and-gpt-models"))
             .unwrap();
         assert_eq!(claude_pool.provider, "Antigravity");
-        assert_eq!(claude_pool.windows.len(), 1);
-        assert_eq!(claude_pool.windows[0].name, "weekly");
-        assert!((claude_pool.windows[0].used_percent - 40.0).abs() < 1e-9);
+        assert_eq!(claude_pool.windows.len(), 2);
+        let claude_5h = claude_pool.windows.iter().find(|w| w.name == "5h").unwrap();
+        assert!((claude_5h.used_percent - 0.0).abs() < 1e-9);
+        assert!(claude_5h.resets_at_ms.is_none());
+        let claude_weekly = claude_pool
+            .windows
+            .iter()
+            .find(|w| w.name == "weekly")
+            .unwrap();
+        assert!((claude_weekly.used_percent - 40.0).abs() < 1e-9);
 
         let gemini_pool = readings
             .iter()
