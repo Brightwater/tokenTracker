@@ -3,7 +3,7 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use token_tracker_aggregator::{database, ingest};
+use token_tracker_aggregator::{database, ingest, routes::AppState};
 use token_tracker_protocol::{AccountRef, Batch, Event, ModelUsage, QuotaReading, Tokens, Window};
 
 /// Builds a quota sample with an explicit account for testing database constraints and identity.
@@ -32,9 +32,10 @@ async fn ingestion_commits_only_next_contiguous_batch() {
     let db = database::connect(&temp.path().join("server.sqlite3"))
         .await
         .unwrap();
+    let app_state = AppState::new(db.clone());
     let send = |id: &str, first_sequence, events| {
         ingest::append(
-            State(db.clone()),
+            State(app_state.clone()),
             Path(id.to_owned()),
             Json(Batch {
                 first_sequence,
@@ -69,7 +70,7 @@ async fn ingestion_commits_only_next_contiguous_batch() {
 
     let result = send("vm", 2, vec![sample(3.), sample(101.)]).await;
     assert_eq!(result.err().unwrap().0, StatusCode::UNPROCESSABLE_ENTITY);
-    let checkpoint = ingest::checkpoint(State(db.clone()), Path("vm".into()))
+    let checkpoint = ingest::checkpoint(State(app_state.clone()), Path("vm".into()))
         .await
         .unwrap();
     assert_eq!(checkpoint.last_committed_sequence, 1);
@@ -96,6 +97,7 @@ async fn resume_tracks_reported_usage() {
     let db = database::connect(&temp.path().join("server.db"))
         .await
         .unwrap();
+    let app_state = AppState::new(db);
     let id = || Path("vm".to_owned());
     let usage = |input| ModelUsage {
         client: "example-client".into(),
@@ -119,7 +121,7 @@ async fn resume_tracks_reported_usage() {
     };
     let append = |first_sequence, events| {
         ingest::append(
-            State(db.clone()),
+            State(app_state.clone()),
             id(),
             Json(Batch {
                 first_sequence,
@@ -145,7 +147,7 @@ async fn resume_tracks_reported_usage() {
         StatusCode::CONFLICT
     );
     assert!(append(4, vec![chat(20), sample(101.)]).await.is_err());
-    let remote = ingest::resume(State(db), id()).await.unwrap();
+    let remote = ingest::resume(State(app_state), id()).await.unwrap();
     assert_eq!(remote.last_committed_sequence, 3);
     assert_eq!(remote.chats.len(), 1);
     assert_eq!(remote.chats.iter().next().unwrap().tokens.input, 10);
@@ -199,7 +201,7 @@ async fn chat_event_resolves_explicit_account_reference() {
     };
 
     let ack = ingest::append(
-        State(db.clone()),
+        State(AppState::new(db.clone())),
         Path("vm".into()),
         Json(Batch {
             first_sequence: 1,

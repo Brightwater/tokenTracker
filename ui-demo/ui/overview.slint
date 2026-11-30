@@ -1,0 +1,202 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import {
+    ActivityHeatmapCard,
+    Card,
+    DailyBar,
+    DailyStackedChart,
+    HeatmapCell,
+    MetricCard,
+    ModelShareList,
+    ModelShareRow,
+    SparkBar,
+} from "components.slint";
+
+export struct RecentChatRow {
+    title: string,
+    meta: string,
+    last-active: string,
+    tokens: string,
+    usd: string,
+    chat-index: int,
+}
+
+export component OverviewView inherits ScrollView {
+    in property <string> period-label: "Last 7 days";
+    in property <string> api-value: "$0.00";
+    in property <string> api-subtitle: "No priced usage yet";
+    in property <[SparkBar]> usd-sparkline: [];
+
+    in property <string> total-tokens: "0";
+    in property <string> token-breakdown: "In 0 · Out 0 · Cached 0";
+    in property <[SparkBar]> token-sparkline: [];
+
+    in property <string> top-sub-name: "No active subscription";
+    in property <string> top-sub-value: "—";
+    in property <string> top-sub-subtitle: "Waiting for quota data";
+    in property <string> top-sub-badge: "";
+    in property <bool> top-sub-warn: false;
+    in property <float> top-sub-progress: -1.0;
+
+    in property <string> cache-rate: "—";
+    in property <string> cache-subtitle: "0 cached · 0 chats";
+
+    in property <[DailyBar]> daily-bars: [];
+    in-out property <bool> chart-show-usd: false;
+    in property <[ModelShareRow]> top-models: [];
+    in property <[HeatmapCell]> heatmap: [];
+    in property <[RecentChatRow]> recent-chats: [];
+
+    callback open-chat(int);
+    callback open-subscriptions();
+
+    VerticalLayout {
+        padding: Theme.space-lg;
+        spacing: Theme.space-md;
+
+        // Top KPI Row
+        HorizontalLayout {
+            spacing: Theme.space-md;
+
+            MetricCard {
+                horizontal-stretch: 1;
+                title: "API VALUE · " + root.period-label;
+                value: root.api-value;
+                subtitle: root.api-subtitle;
+                sparkline: root.usd-sparkline;
+            }
+
+            MetricCard {
+                horizontal-stretch: 1;
+                title: "TOKENS · " + root.period-label;
+                value: root.total-tokens;
+                subtitle: root.token-breakdown;
+                sparkline: root.token-sparkline;
+            }
+
+            MetricCard {
+                horizontal-stretch: 1;
+                interactive: true;
+                title: "TOP SUBSCRIPTION";
+                value: root.top-sub-value;
+                subtitle: root.top-sub-name + " · " + root.top-sub-subtitle;
+                badge: root.top-sub-badge;
+                badge-warn: root.top-sub-warn;
+                progress: root.top-sub-progress;
+                clicked => { root.open-subscriptions(); }
+            }
+
+            MetricCard {
+                horizontal-stretch: 1;
+                title: "CACHE EFFICIENCY";
+                value: root.cache-rate;
+                subtitle: root.cache-subtitle;
+            }
+        }
+
+        // Main Chart + Top Models Split
+        HorizontalLayout {
+            spacing: Theme.space-md;
+
+            DailyStackedChart {
+                horizontal-stretch: 2;
+                title: "Usage Trend";
+                subtitle: root.period-label + " · hover bars for breakdown";
+                bars: root.daily-bars;
+                show-usd <=> root.chart-show-usd;
+            }
+
+            ModelShareList {
+                horizontal-stretch: 1;
+                title: "Top Models";
+                rows: root.top-models;
+            }
+        }
+
+        // 30-Day Activity Heatmap
+        ActivityHeatmapCard {
+            title: "30-Day Activity Pulse";
+            cells: root.heatmap;
+        }
+
+        // Most Recently Used Chats
+        Card {
+            VerticalLayout {
+                padding: Theme.space-md;
+                spacing: Theme.space-sm;
+
+                Text {
+                    text: "Recently Active Chats";
+                    font-size: Theme.font-md;
+                    font-weight: 600;
+                    color: Theme.text-primary;
+                }
+
+                if root.recent-chats.length == 0: Text {
+                    text: "No chats recorded yet";
+                    font-size: Theme.font-sm;
+                    color: Theme.text-muted;
+                }
+
+                for row in root.recent-chats: Rectangle {
+                    height: 44px * Theme.scale;
+                    border-radius: Theme.radius-sm;
+                    background: row-touch.has-hover ? Theme.bg-hover : transparent;
+
+                    HorizontalLayout {
+                        padding-left: Theme.space-sm;
+                        padding-right: Theme.space-sm;
+                        spacing: Theme.space-md;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 2px * Theme.scale;
+                            Text {
+                                text: row.title;
+                                font-size: Theme.font-sm;
+                                font-weight: 500;
+                                color: Theme.text-primary;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: row.meta;
+                                font-size: Theme.font-xs;
+                                color: Theme.text-muted;
+                                overflow: elide;
+                            }
+                        }
+
+                        Text {
+                            text: row.last-active;
+                            font-size: Theme.font-xs;
+                            color: Theme.text-secondary;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            text: row.tokens;
+                            font-size: Theme.font-sm;
+                            font-weight: 500;
+                            color: Theme.text-primary;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            text: row.usd;
+                            font-size: Theme.font-sm;
+                            font-weight: 600;
+                            color: Theme.accent-strong;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    row-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-chat(row.chat-index); }
+                    }
+                }
+            }
+        }
+    }
+}

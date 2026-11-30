@@ -15,6 +15,11 @@ struct LocalSettings {
     model_aliases: ModelAliasMap,
 }
 
+/// Builds a single-threaded Tokio runtime to avoid spawning idle worker threads.
+pub(crate) fn current_thread_runtime() -> Result<Runtime> {
+    Ok(tokio::runtime::Builder::new_current_thread().build()?)
+}
+
 /// Loads local Tokscale settings, enables offline mode, and registers global model aliases.
 pub(crate) fn load_scanner_settings() -> Result<ScannerSettings> {
     tokscale_core::network::go_offline();
@@ -79,7 +84,7 @@ fn chat_row(row: &tokscale_core::ModelUsage) -> Value {
 /// Returns cumulative usage grouped by client, chat, and model across all detected clients.
 pub fn chats() -> Result<Value> {
     let options = report_options(GroupBy::ClientSession, load_scanner_settings()?);
-    let result = Runtime::new()?.block_on(tokscale_core::get_model_report_v2(options))?;
+    let result = current_thread_runtime()?.block_on(tokscale_core::get_model_report_v2(options))?;
     let report = result.report;
     let entries: Vec<_> = report.entries.iter().map(chat_row).collect();
     let mut undated = token_counts(&result.undated_tokens);
@@ -106,7 +111,8 @@ pub fn chats() -> Result<Value> {
 /// Returns daily usage totals and their per-model breakdown from the local Tokscale history.
 pub fn daily() -> Result<Value> {
     let options = report_options(GroupBy::default(), load_scanner_settings()?);
-    let graph = Runtime::new()?.block_on(tokscale_core::generate_local_graph_report_v2(options))?;
+    let graph = current_thread_runtime()?
+        .block_on(tokscale_core::generate_local_graph_report_v2(options))?;
     let mut days = Vec::new();
     for day in graph.contributions {
         let mut clients = Vec::new();

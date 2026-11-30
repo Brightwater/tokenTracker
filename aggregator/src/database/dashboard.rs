@@ -1,7 +1,7 @@
 use sqlx::{Row, SqliteConnection, SqlitePool, sqlite::SqliteRow};
 use token_tracker_protocol::{
     Tokens,
-    dashboard::{ChatActivity, ChatId, ChatModel, DailyModel, ModelPrice},
+    dashboard::{ChatActivity, ChatId, ChatModel, ModelPrice},
 };
 
 use super::pricing as db_pricing;
@@ -29,14 +29,30 @@ pub enum Snapshot {
 pub struct SnapshotData {
     pub revision: i64,
     pub collectors: i64,
+    pub collector_statuses: Vec<CollectorStatusRow>,
     pub chats: Vec<ChatModel>,
-    pub days: Vec<DailyModel>,
+    pub days: Vec<DailyModelRow>,
     pub activity: Vec<ChatActivity>,
     pub quota: Vec<QuotaSample>,
     pub quota_history: Vec<QuotaHistoryRow>,
     pub collector_accounts: Vec<CollectorAccountRow>,
     pub chat_deltas: Vec<ChatDeltaRow>,
     pub prices: Vec<ModelPrice>,
+}
+
+/// One collector's persisted activity summary before merging live in-memory heartbeats.
+pub struct CollectorStatusRow {
+    pub collector_id: String,
+    pub last_event_ms: i64,
+    pub chats: i64,
+}
+
+/// One aggregated daily model row with optional provider hint for centralized API pricing.
+pub struct DailyModelRow {
+    pub date: String,
+    pub model: String,
+    pub provider: Option<String>,
+    pub tokens: Tokens,
 }
 
 /// One recent quota sample row before formatting its display account label.
@@ -121,6 +137,15 @@ async fn query_snapshot(
         .fetch_one(&mut *db)
         .await?;
 
+    let collector_statuses = sqlx::query(dashboard_sql!("collector-statuses.sql"))
+        .map(|row: SqliteRow| CollectorStatusRow {
+            collector_id: row.get("collector_id"),
+            last_event_ms: row.get("last_event_ms"),
+            chats: row.get("chat_count"),
+        })
+        .fetch_all(&mut *db)
+        .await?;
+
     let chats = sqlx::query(dashboard_sql!("latest-chats.sql"))
         .map(|row: SqliteRow| ChatModel {
             chat: chat_id(&row),
@@ -129,14 +154,16 @@ async fn query_snapshot(
             tokens: token_counts(&row),
             messages: row.get("message_count"),
             usd: row.get("estimated_cost_usd"),
+            last_active_at_ms: row.get("observed_at_ms"),
         })
         .fetch_all(&mut *db)
         .await?;
 
     let days = sqlx::query(dashboard_sql!("daily-model-usage.sql"))
-        .map(|row: SqliteRow| DailyModel {
+        .map(|row: SqliteRow| DailyModelRow {
             date: row.get("usage_date"),
             model: row.get("model"),
+            provider: row.get("model_provider"),
             tokens: token_counts(&row),
         })
         .fetch_all(&mut *db)
@@ -225,6 +252,7 @@ async fn query_snapshot(
     Ok(SnapshotData {
         revision,
         collectors,
+        collector_statuses,
         chats,
         days,
         activity,

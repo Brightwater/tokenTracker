@@ -3,7 +3,7 @@ use axum::{
     extract::State,
     http::{HeaderMap, StatusCode, header},
 };
-use token_tracker_aggregator::{dashboard, database};
+use token_tracker_aggregator::{dashboard, database, routes::AppState};
 use token_tracker_protocol::dashboard::Dashboard;
 
 /// Checks that concurrent chats split a measured increase by interval cost and missing prices leave it unassigned.
@@ -26,7 +26,9 @@ async fn apportions_overlapping_quota_by_cost_growth() {
             input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,message_count,estimated_cost_usd)
         SELECT 'vm',seq,(unixepoch()+seconds)*1000,'demo',chat,model,n,0,0,0,0,1,cost FROM readings;")
         .execute(&db).await.unwrap();
-    let response = dashboard::get(State(db), HeaderMap::new()).await.unwrap();
+    let response = dashboard::get(State(AppState::new(db)), HeaderMap::new())
+        .await
+        .unwrap();
     let bytes = to_bytes(response.into_body(), 100_000).await.unwrap();
     let data: Dashboard = serde_json::from_slice(&bytes).unwrap();
     for (id, expected) in [(Some("a"), 7.5), (Some("b"), 2.5), (None, 5.0)] {
@@ -60,7 +62,8 @@ async fn overview_counts_latest_totals_and_only_observed_growth() {
     .execute(&db)
     .await
     .unwrap();
-    let response = dashboard::get(State(db.clone()), HeaderMap::new())
+    let app_state = AppState::new(db);
+    let response = dashboard::get(State(app_state.clone()), HeaderMap::new())
         .await
         .unwrap();
     let mut next = HeaderMap::new();
@@ -78,7 +81,10 @@ async fn overview_counts_latest_totals_and_only_observed_growth() {
     assert_eq!(snapshot.activity.len(), 1);
     assert_eq!(snapshot.activity[0].tokens.input, 15);
     assert_eq!(
-        dashboard::get(State(db), next).await.unwrap().status(),
+        dashboard::get(State(app_state), next)
+            .await
+            .unwrap()
+            .status(),
         StatusCode::NOT_MODIFIED
     );
 }
@@ -109,7 +115,9 @@ async fn attributes_increase_after_idle_gap_and_reset_jitter() {
     .await
     .unwrap();
 
-    let response = dashboard::get(State(db), HeaderMap::new()).await.unwrap();
+    let response = dashboard::get(State(AppState::new(db)), HeaderMap::new())
+        .await
+        .unwrap();
     let bytes = to_bytes(response.into_body(), 100_000).await.unwrap();
     let data: Dashboard = serde_json::from_slice(&bytes).unwrap();
     let points: f64 = data
@@ -180,7 +188,9 @@ async fn maps_antigravity_models_to_separate_quota_groups() {
     .await
     .unwrap();
 
-    let response = dashboard::get(State(db), HeaderMap::new()).await.unwrap();
+    let response = dashboard::get(State(AppState::new(db)), HeaderMap::new())
+        .await
+        .unwrap();
     let bytes = to_bytes(response.into_body(), 100_000).await.unwrap();
     let data: Dashboard = serde_json::from_slice(&bytes).unwrap();
 
@@ -269,7 +279,9 @@ async fn centralized_model_prices_drive_dashboard_costs_and_subscription_values(
     .await
     .unwrap();
 
-    let response = dashboard::get(State(db), HeaderMap::new()).await.unwrap();
+    let response = dashboard::get(State(AppState::new(db)), HeaderMap::new())
+        .await
+        .unwrap();
     let bytes = to_bytes(response.into_body(), 100_000).await.unwrap();
     let data: Dashboard = serde_json::from_slice(&bytes).unwrap();
 
@@ -284,4 +296,132 @@ async fn centralized_model_prices_drive_dashboard_costs_and_subscription_values(
     assert!((value.observed_usd - 6.0).abs() < 1e-9);
     assert!((value.full_window_usd - 300.0).abs() < 1e-9);
     assert!((value.monthly_usd.unwrap() - (300.0 * 30.0 / 7.0)).abs() < 1e-9);
+}
+
+/// Verifies that a brand-new 1-message chat created after a collector's initial backfill appears in activity immediately.
+#[tokio::test]
+async fn new_single_message_chat_after_backfill_appears_in_activity() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = database::connect(&dir.path().join("activity.sqlite3"))
+        .await
+        .unwrap();
+
+    sqlx::raw_sql(
+        "INSERT INTO collectors (collector_id, last_committed_sequence) VALUES ('server', 2);
+         INSERT INTO chat_usage_readings (
+             collector_id, sequence_number, observed_at_ms, client, session_id, model,
+             model_provider, input_tokens, output_tokens, cache_read_tokens,
+             cache_write_tokens, reasoning_tokens, message_count, estimated_cost_usd
+         ) VALUES
+             ('server', 1, (unixepoch() - 600) * 1000, 'antigravity-cli', 'old-chat', 'gemini-3.8-flash-n', 'google', 5000, 100, 0, 0, 0, 10, NULL),
+             ('server', 2, (unixepoch() - 30) * 1000, 'antigravity-cli', 'brand-new-chat', 'gemini-3.8-flash-n', 'google', 10436, 20, 0, 0, 142, 1, NULL);",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let response = dashboard::get(State(AppState::new(db)), HeaderMap::new())
+        .await
+        .unwrap();
+    let bytes = to_bytes(response.into_body(), 100_000).await.unwrap();
+    let data: Dashboard = serde_json::from_slice(&bytes).unwrap();
+
+    assert_eq!(data.activity.len(), 1);
+    assert_eq!(data.activity[0].chat.collector, "server");
+    assert_eq!(
+        data.activity[0].chat.session.as_deref(),
+        Some("brand-new-chat")
+    );
+    assert_eq!(data.activity[0].tokens.input, 10_436);
+}
+
+/// Verifies chat recency timestamps, centralized daily USD pricing, and live collector online status.
+#[tokio::test]
+async fn dashboard_reports_chat_recency_daily_usd_and_collector_statuses() {
+    use axum::extract::Path;
+    use token_tracker_aggregator::ingest;
+    use token_tracker_protocol::dashboard::ModelPrice;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = database::connect(&dir.path().join("status.sqlite3"))
+        .await
+        .unwrap();
+
+    database::pricing::upsert_prices(
+        &db,
+        &[ModelPrice {
+            model: "gemini/gemini-4-neon".into(),
+            provider: Some("gemini".into()),
+            input_per_million: 2.0,
+            output_per_million: 12.0,
+            cache_read_per_million: Some(0.2),
+            cache_write_per_million: None,
+            updated_at_ms: 1_700_000_000_000,
+        }],
+    )
+    .await
+    .unwrap();
+
+    sqlx::raw_sql(
+        "INSERT INTO collectors (collector_id, last_committed_sequence) VALUES ('online-box', 2), ('offline-box', 1);
+         INSERT INTO chat_usage_readings (
+             collector_id, sequence_number, observed_at_ms, client, session_id, model,
+             model_provider, input_tokens, output_tokens, cache_read_tokens,
+             cache_write_tokens, reasoning_tokens, message_count, estimated_cost_usd
+         ) VALUES
+             ('online-box', 1, (unixepoch() - 600) * 1000, 'antigravity-cli', 'recent-chat', 'gemini-4-neon', 'google', 1000, 100, 0, 0, 0, 1, NULL),
+             ('offline-box', 1, (unixepoch() - 3600) * 1000, 'antigravity-cli', 'stale-chat', 'gemini-4-neon', 'google', 1000, 100, 0, 0, 0, 1, NULL);
+         INSERT INTO daily_model_usage (
+             collector_id, sequence_number, usage_date, observed_at_ms, client, model,
+             model_provider, input_tokens, output_tokens, cache_read_tokens,
+             cache_write_tokens, reasoning_tokens, message_count
+         ) VALUES
+             ('online-box', 2, date('now'), (unixepoch() - 600) * 1000, 'antigravity-cli', 'gemini-4-neon', 'google', 1000000, 500000, 0, 0, 0, 5);",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let app_state = AppState::new(db);
+    let _ = ingest::checkpoint(State(app_state.clone()), Path("online-box".into()))
+        .await
+        .unwrap();
+
+    let response = dashboard::get(State(app_state), HeaderMap::new())
+        .await
+        .unwrap();
+    let bytes = to_bytes(response.into_body(), 100_000).await.unwrap();
+    let data: Dashboard = serde_json::from_slice(&bytes).unwrap();
+
+    let recent = data
+        .chats
+        .iter()
+        .find(|c| c.chat.session.as_deref() == Some("recent-chat"))
+        .unwrap();
+    let stale = data
+        .chats
+        .iter()
+        .find(|c| c.chat.session.as_deref() == Some("stale-chat"))
+        .unwrap();
+    assert!(recent.last_active_at_ms > stale.last_active_at_ms);
+
+    // 1M input ($2) + 0.5M output ($6) = $8.00.
+    assert_eq!(data.days.len(), 1);
+    assert!((data.days[0].usd.unwrap() - 8.0).abs() < 1e-9);
+
+    assert_eq!(data.collector_statuses.len(), 2);
+    let online = data
+        .collector_statuses
+        .iter()
+        .find(|c| c.collector_id == "online-box")
+        .unwrap();
+    let offline = data
+        .collector_statuses
+        .iter()
+        .find(|c| c.collector_id == "offline-box")
+        .unwrap();
+    assert!(online.online);
+    assert!(!offline.online);
+    assert_eq!(online.chats, 1);
+    assert_eq!(offline.chats, 1);
 }

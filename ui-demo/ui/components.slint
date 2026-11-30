@@ -1,0 +1,619 @@
+import { Theme } from "theme.slint";
+
+export struct DailyBar {
+    label: string,
+    full-date: string,
+    total-text: string,
+    usd-text: string,
+    detail-text: string,
+    // Normalized heights in [0, 1] relative to chart peak
+    input-frac: float,
+    output-frac: float,
+    cached-frac: float,
+    usd-frac: float,
+}
+
+export struct SparkBar {
+    frac: float,
+}
+
+export struct ModelShareRow {
+    name: string,
+    provider: string,
+    tokens-text: string,
+    usd-text: string,
+    share: float,
+}
+
+export struct HeatmapCell {
+    date: string,
+    summary: string,
+    level: int, // 0..=4
+}
+
+export struct QuotaSeriesPoint {
+    label: string,
+    used-text: string,
+    x: float, // 0..=1
+    y: float, // 0..=1 (0 = 0%, 1 = 100%)
+}
+
+export component Card inherits Rectangle {
+    in property <bool> interactive: false;
+    in property <bool> selected: false;
+    callback clicked;
+
+    background: selected ? Theme.bg-selected : (interactive && touch.has-hover ? Theme.bg-hover : Theme.bg-card);
+    border-width: 1px;
+    border-color: selected ? Theme.border-accent : (interactive && touch.has-hover ? Theme.border-strong : Theme.border);
+    border-radius: Theme.radius-md;
+    clip: true;
+
+    touch := TouchArea {
+        enabled: root.interactive;
+        mouse-cursor: root.interactive ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    @children
+}
+
+export component PillButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked;
+
+    height: 28px * Theme.scale;
+    border-radius: Theme.radius-sm;
+    background: active ? Theme.accent : (touch.has-hover ? Theme.bg-hover : Theme.bg-elevated);
+    border-width: 1px;
+    border-color: active ? Theme.accent : Theme.border;
+
+    HorizontalLayout {
+        padding-left: 11px * Theme.scale;
+        padding-right: 11px * Theme.scale;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            font-size: Theme.font-sm;
+            font-weight: root.active ? 600 : 500;
+            color: root.active ? Theme.text-on-accent : Theme.text-secondary;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component StatusPill inherits Rectangle {
+    in property <string> label;
+    in property <bool> ok: true;
+    in property <bool> warning: false;
+
+    height: 22px * Theme.scale;
+    border-radius: 11px * Theme.scale;
+    background: warning ? Theme.warn-soft : (ok ? Theme.accent-soft : Theme.danger-soft);
+
+    HorizontalLayout {
+        padding-left: 8px * Theme.scale;
+        padding-right: 9px * Theme.scale;
+        spacing: 6px * Theme.scale;
+        alignment: center;
+
+        Rectangle {
+            width: 6px * Theme.scale;
+            height: 6px * Theme.scale;
+            border-radius: 3px * Theme.scale;
+            y: (parent.height - self.height) / 2;
+            background: root.warning ? Theme.warn : (root.ok ? Theme.accent : Theme.danger);
+        }
+
+        Text {
+            text: root.label;
+            font-size: Theme.font-xs;
+            font-weight: 600;
+            color: root.warning ? Theme.warn : (root.ok ? Theme.accent-strong : Theme.danger);
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component ProgressBar inherits Rectangle {
+    in property <float> progress: 0.0;
+    in property <color> fill-color: Theme.accent;
+
+    height: 6px * Theme.scale;
+    border-radius: 3px * Theme.scale;
+    background: Theme.bg-elevated;
+    clip: true;
+
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width * max(0.0, min(1.0, root.progress));
+        height: parent.height;
+        border-radius: parent.border-radius;
+        background: root.fill-color;
+    }
+}
+
+export component MetricCard inherits Card {
+    in property <string> title;
+    in property <string> value;
+    in property <string> subtitle;
+    in property <string> badge: "";
+    in property <bool> badge-warn: false;
+    in property <[SparkBar]> sparkline: [];
+    in property <float> progress: -1.0;
+
+    min-width: 0px;
+    preferred-width: 0px;
+
+    VerticalLayout {
+        padding: Theme.space-md;
+        spacing: 6px * Theme.scale;
+        alignment: start;
+
+        HorizontalLayout {
+            spacing: Theme.space-xs;
+            Text {
+                text: root.title;
+                font-size: Theme.font-xs;
+                font-weight: 600;
+                letter-spacing: 0.6px;
+                color: Theme.text-muted;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.badge != "": Rectangle {
+                height: 18px * Theme.scale;
+                border-radius: 9px * Theme.scale;
+                background: root.badge-warn ? Theme.warn-soft : Theme.accent-soft;
+                HorizontalLayout {
+                    padding-left: 7px * Theme.scale;
+                    padding-right: 7px * Theme.scale;
+                    Text {
+                        text: root.badge;
+                        font-size: Theme.font-xs;
+                        font-weight: 600;
+                        color: root.badge-warn ? Theme.warn : Theme.accent-strong;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: Theme.space-sm;
+            alignment: space-between;
+
+            Text {
+                text: root.value;
+                font-size: Theme.font-xl;
+                font-weight: 700;
+                color: Theme.text-primary;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            if root.sparkline.length > 0: HorizontalLayout {
+                width: 48px * Theme.scale;
+                height: 22px * Theme.scale;
+                spacing: 2px * Theme.scale;
+                alignment: end;
+
+                for bar in root.sparkline: Rectangle {
+                    width: 4.5px * Theme.scale;
+                    height: parent.height;
+                    background: transparent;
+
+                    Rectangle {
+                        x: 0;
+                        width: parent.width;
+                        height: max(2px * Theme.scale, parent.height * max(0.0, min(1.0, bar.frac)));
+                        y: parent.height - self.height;
+                        border-radius: 2px * Theme.scale;
+                        background: Theme.accent;
+                        opacity: 0.85;
+                    }
+                }
+            }
+        }
+
+        if root.progress >= 0.0: ProgressBar {
+            progress: root.progress;
+            fill-color: root.progress > 0.85 ? Theme.warn : Theme.accent;
+        }
+
+        Text {
+            text: root.subtitle;
+            font-size: Theme.font-xs;
+            color: Theme.text-secondary;
+            overflow: elide;
+        }
+    }
+}
+
+export component DailyStackedChart inherits Card {
+    in property <string> title: "Daily Usage";
+    in property <string> subtitle: "";
+    in property <[DailyBar]> bars: [];
+    in-out property <bool> show-usd: false;
+    property <int> hovered-index: -1;
+
+    VerticalLayout {
+        padding: Theme.space-md;
+        spacing: Theme.space-sm;
+
+        HorizontalLayout {
+            spacing: Theme.space-sm;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px * Theme.scale;
+                Text {
+                    text: root.title;
+                    font-size: Theme.font-md;
+                    font-weight: 600;
+                    color: Theme.text-primary;
+                }
+                Text {
+                    text: hovered-index >= 0 && hovered-index < bars.length
+                        ? bars[hovered-index].full-date + "  ·  " + bars[hovered-index].total-text + "  ·  " + bars[hovered-index].usd-text + "  (" + bars[hovered-index].detail-text + ")"
+                        : root.subtitle;
+                    font-size: Theme.font-xs;
+                    color: hovered-index >= 0 ? Theme.accent-strong : Theme.text-muted;
+                    overflow: elide;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 4px * Theme.scale;
+                PillButton {
+                    label: "Tokens";
+                    active: !root.show-usd;
+                    clicked => { root.show-usd = false; }
+                }
+                PillButton {
+                    label: "API $";
+                    active: root.show-usd;
+                    clicked => { root.show-usd = true; }
+                }
+            }
+        }
+
+        // Legend
+        HorizontalLayout {
+            spacing: Theme.space-md;
+            if !root.show-usd: HorizontalLayout {
+                spacing: Theme.space-md;
+                HorizontalLayout {
+                    spacing: 5px * Theme.scale;
+                    Rectangle { width: 8px * Theme.scale; height: 8px * Theme.scale; y: (parent.height - self.height) / 2; border-radius: 2px; background: Theme.chart-output; }
+                    Text { text: "Output"; font-size: Theme.font-xs; color: Theme.text-muted; vertical-alignment: center; }
+                }
+                HorizontalLayout {
+                    spacing: 5px * Theme.scale;
+                    Rectangle { width: 8px * Theme.scale; height: 8px * Theme.scale; y: (parent.height - self.height) / 2; border-radius: 2px; background: Theme.chart-input; }
+                    Text { text: "Input"; font-size: Theme.font-xs; color: Theme.text-muted; vertical-alignment: center; }
+                }
+                HorizontalLayout {
+                    spacing: 5px * Theme.scale;
+                    Rectangle { width: 8px * Theme.scale; height: 8px * Theme.scale; y: (parent.height - self.height) / 2; border-radius: 2px; background: Theme.chart-cached; }
+                    Text { text: "Cached"; font-size: Theme.font-xs; color: Theme.text-muted; vertical-alignment: center; }
+                }
+            }
+            if root.show-usd: HorizontalLayout {
+                spacing: 5px * Theme.scale;
+                Rectangle { width: 8px * Theme.scale; height: 8px * Theme.scale; y: (parent.height - self.height) / 2; border-radius: 2px; background: Theme.chart-usd; }
+                Text { text: "Estimated API Value (USD)"; font-size: Theme.font-xs; color: Theme.text-muted; vertical-alignment: center; }
+            }
+        }
+
+        // Chart plot area
+        Rectangle {
+            height: 168px * Theme.scale;
+            background: transparent;
+
+            // Subtle horizontal gridlines
+            Rectangle { x: 0; y: parent.height * 0.15; width: parent.width; height: 1px; background: Theme.chart-grid; }
+            Rectangle { x: 0; y: parent.height * 0.45; width: parent.width; height: 1px; background: Theme.chart-grid; }
+            Rectangle { x: 0; y: parent.height * 0.75; width: parent.width; height: 1px; background: Theme.chart-grid; }
+
+            if bars.length == 0: Text {
+                text: "No usage data in this period yet";
+                font-size: Theme.font-sm;
+                color: Theme.text-muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            if bars.length > 0: HorizontalLayout {
+                spacing: bars.length > 14 ? 3px * Theme.scale : 10px * Theme.scale;
+                padding-top: 6px * Theme.scale;
+
+                for bar[idx] in root.bars: Rectangle {
+                    horizontal-stretch: 1;
+                    background: idx == root.hovered-index ? Theme.bg-hover : transparent;
+                    border-radius: Theme.radius-sm;
+
+                    VerticalLayout {
+                        spacing: 4px * Theme.scale;
+                        padding-left: 2px * Theme.scale;
+                        padding-right: 2px * Theme.scale;
+
+                        Rectangle {
+                            vertical-stretch: 1;
+                            background: transparent;
+
+                            if root.show-usd: Rectangle {
+                                width: min(parent.width, 34px * Theme.scale);
+                                x: (parent.width - self.width) / 2;
+                                height: bar.usd-frac > 0.0 ? max(3px * Theme.scale, parent.height * bar.usd-frac) : 0px;
+                                y: parent.height - self.height;
+                                border-radius: 3px * Theme.scale;
+                                background: idx == root.hovered-index ? Theme.accent-strong : Theme.chart-usd;
+                            }
+
+                            if !root.show-usd: Rectangle {
+                                property <length> h-cached: parent.height * bar.cached-frac;
+                                property <length> h-input: parent.height * bar.input-frac;
+                                property <length> h-output: parent.height * bar.output-frac;
+                                property <length> total-h: h-cached + h-input + h-output;
+
+                                width: min(parent.width, 34px * Theme.scale);
+                                x: (parent.width - self.width) / 2;
+                                height: total-h > 0px ? max(3px * Theme.scale, total-h) : 0px;
+                                y: parent.height - self.height;
+                                border-radius: 3px * Theme.scale;
+                                clip: true;
+                                background: Theme.chart-cached;
+
+                                // Cached bottom, input middle, output top
+                                Rectangle {
+                                    x: 0;
+                                    width: parent.width;
+                                    height: h-input;
+                                    y: parent.height - h-cached - h-input;
+                                    background: Theme.chart-input;
+                                }
+                                Rectangle {
+                                    x: 0;
+                                    width: parent.width;
+                                    height: h-output;
+                                    y: parent.height - h-cached - h-input - h-output;
+                                    background: Theme.chart-output;
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: bar.label;
+                            font-size: Theme.font-xs;
+                            color: idx == root.hovered-index ? Theme.text-primary : Theme.text-muted;
+                            horizontal-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+
+                    bar-touch := TouchArea {
+                        changed has-hover => {
+                            if self.has-hover {
+                                root.hovered-index = idx;
+                            } else if root.hovered-index == idx {
+                                root.hovered-index = -1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ActivityHeatmapCard inherits Card {
+    in property <string> title: "30-Day Activity";
+    in property <[HeatmapCell]> cells: [];
+    property <int> hovered-index: -1;
+
+    VerticalLayout {
+        padding: Theme.space-md;
+        spacing: Theme.space-sm;
+
+        HorizontalLayout {
+            spacing: Theme.space-sm;
+            Text {
+                text: root.title;
+                font-size: Theme.font-md;
+                font-weight: 600;
+                color: Theme.text-primary;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            Text {
+                text: hovered-index >= 0 && hovered-index < cells.length
+                    ? cells[hovered-index].date + "  ·  " + cells[hovered-index].summary
+                    : "Hover a day to inspect";
+                font-size: Theme.font-xs;
+                color: hovered-index >= 0 ? Theme.accent-strong : Theme.text-muted;
+                vertical-alignment: center;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 4px * Theme.scale;
+            for cell[idx] in root.cells: Rectangle {
+                horizontal-stretch: 1;
+                height: 22px * Theme.scale;
+                border-radius: 4px * Theme.scale;
+                background: cell.level == 0 ? Theme.heat-0
+                    : cell.level == 1 ? Theme.heat-1
+                    : cell.level == 2 ? Theme.heat-2
+                    : cell.level == 3 ? Theme.heat-3
+                    : Theme.heat-4;
+                border-width: idx == root.hovered-index ? 1.5px : 0px;
+                border-color: Theme.text-primary;
+
+                cell-touch := TouchArea {
+                    changed has-hover => {
+                        if self.has-hover {
+                            root.hovered-index = idx;
+                        } else if root.hovered-index == idx {
+                            root.hovered-index = -1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ModelShareList inherits Card {
+    in property <string> title: "Top Models";
+    in property <[ModelShareRow]> rows: [];
+    in property <string> empty-text: "No model activity yet";
+
+    VerticalLayout {
+        padding: Theme.space-md;
+        spacing: Theme.space-sm;
+        alignment: start;
+
+        Text {
+            text: root.title;
+            font-size: Theme.font-md;
+            font-weight: 600;
+            color: Theme.text-primary;
+        }
+
+        if rows.length == 0: Text {
+            text: root.empty-text;
+            font-size: Theme.font-sm;
+            color: Theme.text-muted;
+        }
+
+        for row in root.rows: VerticalLayout {
+            spacing: 4px * Theme.scale;
+
+            HorizontalLayout {
+                spacing: Theme.space-xs;
+                Text {
+                    text: row.name;
+                    font-size: Theme.font-sm;
+                    font-weight: 500;
+                    color: Theme.text-primary;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Text {
+                    text: row.tokens-text;
+                    font-size: Theme.font-xs;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: row.usd-text;
+                    font-size: Theme.font-xs;
+                    font-weight: 600;
+                    color: Theme.accent-strong;
+                    vertical-alignment: center;
+                }
+            }
+
+            ProgressBar {
+                progress: row.share;
+                fill-color: Theme.accent;
+            }
+        }
+    }
+}
+
+export component QuotaHistoryChart inherits Card {
+    in property <string> title: "Quota Utilization Over Time";
+    in property <string> subtitle: "";
+    in property <[QuotaSeriesPoint]> points: [];
+    property <int> hovered-index: -1;
+
+    VerticalLayout {
+        padding: Theme.space-md;
+        spacing: Theme.space-sm;
+        alignment: start;
+
+        HorizontalLayout {
+            spacing: Theme.space-sm;
+            Text {
+                text: root.title;
+                font-size: Theme.font-md;
+                font-weight: 600;
+                color: Theme.text-primary;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            Text {
+                text: hovered-index >= 0 && hovered-index < points.length
+                    ? points[hovered-index].label + "  ·  " + points[hovered-index].used-text
+                    : root.subtitle;
+                font-size: Theme.font-xs;
+                color: hovered-index >= 0 ? Theme.accent-strong : Theme.text-muted;
+                vertical-alignment: center;
+            }
+        }
+
+        Rectangle {
+            height: 184px * Theme.scale;
+            background: transparent;
+
+            // Gridlines at 25%, 50%, 75%, 100%
+            Rectangle { x: 0; y: parent.height * 0.0; width: parent.width; height: 1px; background: Theme.chart-grid; }
+            Rectangle { x: 0; y: parent.height * 0.25; width: parent.width; height: 1px; background: Theme.chart-grid; }
+            Rectangle { x: 0; y: parent.height * 0.50; width: parent.width; height: 1px; background: Theme.chart-grid; }
+            Rectangle { x: 0; y: parent.height * 0.75; width: parent.width; height: 1px; background: Theme.chart-grid; }
+
+            if points.length == 0: Text {
+                text: "No quota history recorded for this subscription yet";
+                font-size: Theme.font-sm;
+                color: Theme.text-muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            // Column-area visualization: crisp, reactive, zero-allocation, and directly hoverable per sample
+            if points.length > 0: HorizontalLayout {
+                spacing: points.length > 40 ? 1px : 2px * Theme.scale;
+                for pt[idx] in root.points: Rectangle {
+                    horizontal-stretch: 1;
+                    background: idx == root.hovered-index ? Theme.bg-hover : transparent;
+
+                    Rectangle {
+                        x: 0;
+                        width: parent.width;
+                        height: max(2px * Theme.scale, parent.height * max(0.0, min(1.0, pt.y)));
+                        y: parent.height - self.height;
+                        background: idx == root.hovered-index ? Theme.accent-strong : Theme.accent-soft;
+                    }
+                    Rectangle {
+                        x: 0;
+                        width: parent.width;
+                        height: 2.5px * Theme.scale;
+                        y: parent.height - max(2.5px * Theme.scale, parent.height * max(0.0, min(1.0, pt.y)));
+                        background: idx == root.hovered-index ? Theme.accent-strong : Theme.accent;
+                    }
+
+                    pt-touch := TouchArea {
+                        changed has-hover => {
+                            if self.has-hover {
+                                root.hovered-index = idx;
+                            } else if root.hovered-index == idx {
+                                root.hovered-index = -1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

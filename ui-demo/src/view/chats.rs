@@ -1,170 +1,207 @@
-use super::{Ranking, State, compact, list};
-use crate::{DemoWindow, Entry};
+use super::{
+    ChatSort, State, add_tokens, cache_rate_text, chat_name, compact, format_usd, list,
+    relative_time, token_split_text,
+};
+use crate::{ChatListRow, ChatModelDetail, DemoWindow};
 use chrono::{DateTime, Utc};
 use std::collections::BTreeMap;
-use token_tracker_protocol::dashboard::{ChatId, ChatModel};
+use token_tracker_protocol::{
+    Tokens,
+    dashboard::{ChatId, ChatModel},
+};
 
-/// Labels a chat with its supplied session identifier or a fallback when missing.
-fn chat_name(chat: &ChatId) -> &str {
-    chat.session.as_deref().unwrap_or("Unidentified session")
-}
-
-/// Formats the API-equivalent value of the priced rows in a selection.
-fn price(rows: &[&ChatModel]) -> String {
-    let priced: Vec<_> = rows.iter().filter_map(|row| row.usd).collect();
-    if priced.is_empty() {
-        return "—".into();
-    }
-    format!("${:.2}", priced.iter().sum::<f64>())
+/// Aggregated per-chat summary used for sorting and rendering the master list.
+struct ChatSummary<'a> {
+    id: &'a ChatId,
+    rows: Vec<&'a ChatModel>,
+    last_active_ms: i64,
+    tokens: Tokens,
+    usd: Option<f64>,
+    messages: i64,
 }
 
 impl State {
-    /// Builds the conversation ranking or the selected conversation's model breakdown.
+    /// Populates the Chats master list (most recently used first by default) and the selected detail pane.
     pub(super) fn render_chats(&mut self, window: &DemoWindow, now: DateTime<Utc>) {
-        let mut chats: BTreeMap<&ChatId, Vec<&ChatModel>> = BTreeMap::new();
+        let mut grouped: BTreeMap<&ChatId, Vec<&ChatModel>> = BTreeMap::new();
         for row in &self.data.chats {
-            chats.entry(&row.chat).or_default().push(row);
+            grouped.entry(&row.chat).or_default().push(row);
         }
 
-        let selected_rows: Vec<_> = self
-            .data
-            .chats
-            .iter()
-            .filter(|row| self.chat.as_ref().is_none_or(|id| id == &row.chat))
-            .collect();
-        self.render_summary(window, &selected_rows, chats.len());
-
-        let mut entries = Vec::new();
-        self.chats.clear();
-        if self.chat.is_some() {
-            for row in selected_rows {
-                let tokens = row.tokens;
-                let total = tokens.total();
-                let breakdown = format!(
-                    "In {} · Read {} · Write {} · Out {} · Reason {}",
-                    compact(tokens.input),
-                    compact(tokens.cache_read),
-                    compact(tokens.cache_write),
-                    compact(tokens.output),
-                    compact(tokens.reasoning)
-                );
-                entries.push((
-                    total,
-                    None,
-                    Entry {
-                        title: row.model.clone().into(),
-                        subtitle: breakdown.into(),
-                        client: row.provider.clone().unwrap_or_default().into(),
-                        tokens: compact(total).into(),
-                        cost: price(&[row]).into(),
-                        share: 0.0,
-                    },
-                ));
-            }
-        } else {
-            let window_days = match self.ranking {
-                Ranking::Day => 1,
-                Ranking::Week | Ranking::AllTime => 7,
-            };
-            let cutoff = (now - chrono::Duration::days(window_days))
-                .timestamp_millis()
-                .div_euclid(3_600_000)
-                * 3_600_000;
-            let mut growth = BTreeMap::new();
-            for activity in &self.data.activity {
-                if activity.hour_ms > cutoff {
-                    *growth.entry(&activity.chat).or_insert(0i64) += activity.tokens.total();
-                }
-            }
-
-            for (id, models) in chats {
-                let total = match self.ranking {
-                    Ranking::AllTime => models.iter().map(|row| row.tokens.total()).sum(),
-                    Ranking::Day | Ranking::Week => growth.get(id).copied().unwrap_or_default(),
-                };
-                if self.ranking != Ranking::AllTime && total == 0 {
-                    continue;
-                }
-                let model_names = models
-                    .iter()
-                    .map(|row| row.model.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                entries.push((
-                    total,
-                    Some(id.clone()),
-                    Entry {
-                        title: chat_name(id).into(),
-                        subtitle: format!("{}  ·  {model_names}", id.collector).into(),
-                        client: id.client.clone().into(),
-                        tokens: compact(total).into(),
-                        cost: price(&models).into(),
-                        share: 0.0,
-                    },
-                ));
-            }
+        let mut activity_last: BTreeMap<&ChatId, i64> = BTreeMap::new();
+        for act in &self.data.activity {
+            activity_last
+                .entry(&act.chat)
+                .and_modify(|ts| *ts = (*ts).max(act.hour_ms))
+                .or_insert(act.hour_ms);
         }
 
-        entries.sort_by_key(|(total, ..)| std::cmp::Reverse(*total));
-        let max_tokens = entries.first().map_or(1, |entry| entry.0.max(1));
-        window.set_entries(list(
-            entries
-                .into_iter()
-                .map(|(total, id, mut row)| {
-                    if let Some(id) = id {
-                        self.chats.push(id);
+        let mut summaries: Vec<ChatSummary<'_>> = grouped
+            .into_iter()
+            .map(|(id, rows)| {
+                let mut last_active_ms = activity_last.get(id).copied().unwrap_or(0);
+                let mut tokens = Tokens::default();
+                let mut usd_sum = 0.0;
+                let mut has_usd = false;
+                let mut messages = 0;
+                for row in &rows {
+                    last_active_ms = last_active_ms.max(row.last_active_at_ms);
+                    tokens = add_tokens(tokens, row.tokens);
+                    if let Some(cost) = row.usd {
+                        usd_sum += cost;
+                        has_usd = true;
                     }
-                    row.share = total as f32 / max_tokens as f32;
-                    row
-                })
-                .collect(),
-        ));
-    }
+                    messages += row.messages;
+                }
+                ChatSummary {
+                    id,
+                    rows,
+                    last_active_ms,
+                    tokens,
+                    usd: has_usd.then_some(usd_sum),
+                    messages,
+                }
+            })
+            .collect();
 
-    /// Displays lifetime totals and pricing for the current chat selection.
-    fn render_summary(&self, window: &DemoWindow, rows: &[&ChatModel], chat_count: usize) {
-        let total: i64 = rows.iter().map(|row| row.tokens.total()).sum();
-        let cached: i64 = rows.iter().map(|row| row.tokens.cache_read).sum();
-        let input: i64 = rows.iter().map(|row| row.tokens.input).sum();
-        let messages: i64 = rows.iter().map(|row| row.messages).sum();
+        match self.chat_sort {
+            ChatSort::Recent => {
+                summaries.sort_by(|a, b| {
+                    b.last_active_ms
+                        .cmp(&a.last_active_ms)
+                        .then_with(|| b.tokens.total().cmp(&a.tokens.total()))
+                });
+            }
+            ChatSort::Tokens => {
+                summaries.sort_by(|a, b| {
+                    b.tokens
+                        .total()
+                        .cmp(&a.tokens.total())
+                        .then_with(|| b.last_active_ms.cmp(&a.last_active_ms))
+                });
+            }
+            ChatSort::Value => {
+                summaries.sort_by(|a, b| {
+                    b.usd
+                        .unwrap_or(-1.0)
+                        .partial_cmp(&a.usd.unwrap_or(-1.0))
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                        .then_with(|| b.last_active_ms.cmp(&a.last_active_ms))
+                });
+            }
+        }
 
-        window.set_heading(
-            self.chat
-                .as_ref()
-                .map_or_else(|| "Usage overview".into(), |chat| chat_name(chat).into()),
-        );
-        window.set_context(
-            self.chat
-                .as_ref()
-                .map_or_else(
-                    || {
-                        format!(
-                            "All-time usage across {} chat groups  /  {} collector{}",
-                            chat_count,
-                            self.data.collectors,
-                            if self.data.collectors == 1 { "" } else { "s" }
-                        )
-                    },
-                    |chat| {
-                        format!(
-                            "{}  /  {}  /  Lifetime chat usage",
-                            chat.collector, chat.client
-                        )
-                    },
+        self.ordered_chats = summaries.iter().map(|s| s.id.clone()).collect();
+
+        // Keep selection stable across refreshes, defaulting to the first (most recent) chat.
+        let selected_idx = self
+            .selected_chat
+            .as_ref()
+            .and_then(|sel| summaries.iter().position(|s| s.id == sel))
+            .unwrap_or(0);
+        if let Some(first) = summaries.get(selected_idx) {
+            self.selected_chat = Some(first.id.clone());
+        } else {
+            self.selected_chat = None;
+        }
+        window.set_chat_selected_index(selected_idx as i32);
+
+        let max_tokens = summaries
+            .iter()
+            .map(|s| s.tokens.total())
+            .max()
+            .unwrap_or(1)
+            .max(1) as f32;
+
+        let rows: Vec<ChatListRow> = summaries
+            .iter()
+            .map(|s| {
+                let mut model_names: Vec<&str> = Vec::new();
+                for r in &s.rows {
+                    if !model_names.contains(&r.model.as_str()) {
+                        model_names.push(r.model.as_str());
+                    }
+                }
+                ChatListRow {
+                    title: chat_name(s.id).into(),
+                    collector: s.id.collector.clone().into(),
+                    client: s.id.client.clone().into(),
+                    models: model_names.join(", ").into(),
+                    last_active: relative_time(s.last_active_ms, now).into(),
+                    tokens: compact(s.tokens.total()).into(),
+                    usd: format_usd(s.usd).into(),
+                    share: (s.tokens.total() as f32 / max_tokens).clamp(0.0, 1.0),
+                }
+            })
+            .collect();
+        window.set_chat_rows(list(rows));
+
+        // Populate detail pane for the selected chat.
+        if let Some(sel) = summaries.get(selected_idx) {
+            window.set_chat_detail_title(chat_name(sel.id).into());
+            window.set_chat_detail_subtitle(
+                format!(
+                    "{} · {} · Last active {}",
+                    sel.id.collector,
+                    sel.id.client,
+                    relative_time(sel.last_active_ms, now)
                 )
                 .into(),
-        );
-        window.set_total(compact(total).into());
-        window.set_count_note(format!("{} recorded messages", compact(messages)).into());
-        window.set_cost(price(rows).into());
-        window.set_cache(
-            if cached + input > 0 {
-                format!("{:.1}%", 100.0 * cached as f64 / (cached + input) as f64)
-            } else {
-                "—".into()
-            }
-            .into(),
-        );
-        window.set_cache_note(format!("{} cache-read tokens", compact(cached)).into());
+            );
+            window.set_chat_detail_tokens(compact(sel.tokens.total()).into());
+            window.set_chat_detail_tokens_note(token_split_text(sel.tokens).into());
+            window.set_chat_detail_usd(format_usd(sel.usd).into());
+            window.set_chat_detail_messages(compact(sel.messages).into());
+            window.set_chat_detail_cache(cache_rate_text(sel.tokens).into());
+            window.set_chat_detail_cache_note(
+                format!(
+                    "{} read · {} write",
+                    compact(sel.tokens.cache_read),
+                    compact(sel.tokens.cache_write)
+                )
+                .into(),
+            );
+
+            let mut model_rows = sel.rows.clone();
+            model_rows.sort_by_key(|r| std::cmp::Reverse(r.tokens.total()));
+            let peak = model_rows
+                .first()
+                .map(|r| r.tokens.total().max(1))
+                .unwrap_or(1) as f32;
+
+            let details: Vec<ChatModelDetail> = model_rows
+                .into_iter()
+                .map(|row| {
+                    let t = row.tokens;
+                    let breakdown = format!(
+                        "In {} · Read {} · Write {} · Out {} · Reason {}",
+                        compact(t.input),
+                        compact(t.cache_read),
+                        compact(t.cache_write),
+                        compact(t.output),
+                        compact(t.reasoning),
+                    );
+                    ChatModelDetail {
+                        model: row.model.clone().into(),
+                        provider: row.provider.clone().unwrap_or_default().into(),
+                        breakdown: breakdown.into(),
+                        tokens: compact(t.total()).into(),
+                        usd: format_usd(row.usd).into(),
+                        share: (t.total() as f32 / peak).clamp(0.0, 1.0),
+                    }
+                })
+                .collect();
+            window.set_chat_detail_models(list(details));
+        } else {
+            window.set_chat_detail_title("No chats recorded".into());
+            window.set_chat_detail_subtitle("".into());
+            window.set_chat_detail_tokens("0".into());
+            window.set_chat_detail_tokens_note("".into());
+            window.set_chat_detail_usd("—".into());
+            window.set_chat_detail_messages("0".into());
+            window.set_chat_detail_cache("—".into());
+            window.set_chat_detail_cache_note("".into());
+            window.set_chat_detail_models(list(Vec::new()));
+        }
     }
 }

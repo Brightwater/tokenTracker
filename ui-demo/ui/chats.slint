@@ -1,0 +1,269 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import {
+    Card,
+    MetricCard,
+    PillButton,
+    ProgressBar,
+} from "components.slint";
+
+export struct ChatListRow {
+    title: string,
+    collector: string,
+    client: string,
+    models: string,
+    last-active: string,
+    tokens: string,
+    usd: string,
+    share: float,
+}
+
+export struct ChatModelDetail {
+    model: string,
+    provider: string,
+    breakdown: string,
+    tokens: string,
+    usd: string,
+    share: float,
+}
+
+export component ChatsView inherits VerticalLayout {
+    in property <[ChatListRow]> chats: [];
+    in property <int> selected-index: 0;
+    in property <int> sort-mode: 0; // 0 = Recent, 1 = Tokens, 2 = Value
+
+    in property <string> detail-title: "Select a chat";
+    in property <string> detail-subtitle: "";
+    in property <string> detail-tokens: "0";
+    in property <string> detail-tokens-note: "";
+    in property <string> detail-usd: "—";
+    in property <string> detail-cache: "—";
+    in property <string> detail-cache-note: "";
+    in property <string> detail-messages: "0";
+    in property <[ChatModelDetail]> detail-models: [];
+
+    callback select-chat(int);
+    callback set-sort(int);
+
+    padding: Theme.space-lg;
+    spacing: Theme.space-md;
+
+    // Sort controls bar
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+
+        Text {
+            text: "Conversations (" + root.chats.length + ")";
+            font-size: Theme.font-md;
+            font-weight: 600;
+            color: Theme.text-primary;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+
+        HorizontalLayout {
+            spacing: 4px * Theme.scale;
+            PillButton {
+                label: "Most Recent";
+                active: root.sort-mode == 0;
+                clicked => { root.set-sort(0); }
+            }
+            PillButton {
+                label: "Most Tokens";
+                active: root.sort-mode == 1;
+                clicked => { root.set-sort(1); }
+            }
+            PillButton {
+                label: "Highest Value";
+                active: root.sort-mode == 2;
+                clicked => { root.set-sort(2); }
+            }
+        }
+    }
+
+    // Master-detail split
+    HorizontalLayout {
+        vertical-stretch: 1;
+        spacing: Theme.space-md;
+
+        // Left: Chat list
+        Card {
+            horizontal-stretch: 3;
+
+            ScrollView {
+                VerticalLayout {
+                    padding: Theme.space-sm;
+                    spacing: 4px * Theme.scale;
+
+                    if root.chats.length == 0: Text {
+                        text: "No chats recorded yet";
+                        font-size: Theme.font-sm;
+                        color: Theme.text-muted;
+                        horizontal-alignment: center;
+                    }
+
+                    for row[idx] in root.chats: Rectangle {
+                        height: 60px * Theme.scale;
+                        border-radius: Theme.radius-sm;
+                        background: idx == root.selected-index ? Theme.bg-selected
+                            : (chat-touch.has-hover ? Theme.bg-hover : transparent);
+                        border-width: idx == root.selected-index ? 1px : 0px;
+                        border-color: Theme.border-accent;
+
+                        VerticalLayout {
+                            padding-left: Theme.space-md;
+                            padding-right: Theme.space-md;
+                            padding-top: 7px * Theme.scale;
+                            padding-bottom: 7px * Theme.scale;
+                            spacing: 4px * Theme.scale;
+
+                            HorizontalLayout {
+                                spacing: Theme.space-sm;
+                                Text {
+                                    text: row.title;
+                                    font-size: Theme.font-sm;
+                                    font-weight: 600;
+                                    color: Theme.text-primary;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: row.last-active;
+                                    font-size: Theme.font-xs;
+                                    color: Theme.accent-strong;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: Theme.space-sm;
+                                Text {
+                                    text: row.collector + " · " + row.client + " · " + row.models;
+                                    font-size: Theme.font-xs;
+                                    color: Theme.text-muted;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: row.tokens;
+                                    font-size: Theme.font-xs;
+                                    font-weight: 500;
+                                    color: Theme.text-secondary;
+                                }
+                                Text {
+                                    text: row.usd;
+                                    font-size: Theme.font-xs;
+                                    font-weight: 600;
+                                    color: Theme.text-primary;
+                                }
+                            }
+                        }
+
+                        chat-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.select-chat(idx); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Right: Selected chat detail
+        Card {
+            horizontal-stretch: 2;
+
+            ScrollView {
+                VerticalLayout {
+                    padding: Theme.space-md;
+                    spacing: Theme.space-md;
+                    alignment: start;
+
+                    VerticalLayout {
+                        spacing: 2px * Theme.scale;
+                        Text {
+                            text: root.detail-title;
+                            font-size: Theme.font-lg;
+                            font-weight: 700;
+                            color: Theme.text-primary;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: root.detail-subtitle;
+                            font-size: Theme.font-xs;
+                            color: Theme.text-muted;
+                            overflow: elide;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.space-sm;
+                        MetricCard {
+                            horizontal-stretch: 1;
+                            title: "TOKENS";
+                            value: root.detail-tokens;
+                            subtitle: root.detail-tokens-note;
+                        }
+                        MetricCard {
+                            horizontal-stretch: 1;
+                            title: "API VALUE";
+                            value: root.detail-usd;
+                            subtitle: root.detail-messages + " messages";
+                        }
+                    }
+
+                    MetricCard {
+                        title: "CACHE HIT RATE";
+                        value: root.detail-cache;
+                        subtitle: root.detail-cache-note;
+                    }
+
+                    Text {
+                        text: "Model Breakdown";
+                        font-size: Theme.font-sm;
+                        font-weight: 600;
+                        color: Theme.text-primary;
+                    }
+
+                    for m in root.detail-models: VerticalLayout {
+                        spacing: 4px * Theme.scale;
+
+                        HorizontalLayout {
+                            spacing: Theme.space-xs;
+                            Text {
+                                text: m.model;
+                                font-size: Theme.font-sm;
+                                font-weight: 500;
+                                color: Theme.text-primary;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: m.tokens;
+                                font-size: Theme.font-xs;
+                                color: Theme.text-secondary;
+                            }
+                            Text {
+                                text: m.usd;
+                                font-size: Theme.font-xs;
+                                font-weight: 600;
+                                color: Theme.accent-strong;
+                            }
+                        }
+
+                        ProgressBar {
+                            progress: m.share;
+                            fill-color: Theme.accent;
+                        }
+
+                        Text {
+                            text: m.breakdown;
+                            font-size: Theme.font-xs;
+                            color: Theme.text-muted;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,22 +1,41 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod backend;
-mod chart;
+mod preview;
 mod view;
 
 use backend::Update;
+use slint::ComponentHandle;
 use std::{
     sync::{Arc, Mutex, mpsc},
     thread,
 };
-use token_tracker_demo::connection;
+use token_tracker_demo::{connection, preferences};
 
 slint::include_modules!();
 
-/// Opens the native dashboard and routes selections and background updates to its view.
+/// Opens the native dashboard and routes selections, preferences, and background updates to its view.
 fn main() -> Result<(), slint::PlatformError> {
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() == Some("--render-previews")
+        && let Some(dir) = args.next()
+    {
+        if let Err(error) = preview::render_all(std::path::Path::new(&dir)) {
+            eprintln!("preview render failed: {error}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
     let window = DemoWindow::new()?;
-    let state = Arc::new(Mutex::new(view::State::overview()));
+    let prefs = Arc::new(Mutex::new(preferences::load()));
+    let initial_prefs = prefs.lock().map(|p| p.clone()).unwrap_or_default();
+
+    apply_preferences(&window, &initial_prefs);
+
+    let state = Arc::new(Mutex::new(view::State::new(view::TimeRange::from_index(
+        initial_prefs.default_range,
+    ))));
 
     let apply_action = {
         let state = state.clone();
@@ -25,33 +44,34 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(window) = weak.upgrade()
                 && let Ok(mut state) = state.lock()
             {
-                state.select(action);
+                state.apply(action, &window);
                 state.render(&window);
             }
         }
     };
 
-    let on_entry = apply_action.clone();
-    window.on_select_entry(move |index| on_entry(view::Action::Chat(index)));
-    let on_quota = apply_action.clone();
-    window.on_select_quota(move |index| on_quota(view::Action::Quota(index)));
-    let on_overview = apply_action.clone();
-    window.on_overview(move || on_overview(view::Action::Overview));
     let on_range = apply_action.clone();
-    window.on_range(move |long_range| on_range(view::Action::Range(long_range)));
-    let on_grouping = apply_action.clone();
-    window.on_grouping(move || on_grouping(view::Action::Group));
-    let on_rank = apply_action.clone();
-    window.on_rank(move |index| on_rank(view::Action::Rank(view::Ranking::from_index(index))));
-    window.on_estimate_period(move |index| {
-        apply_action(view::Action::EstimatePeriod(
-            view::EstimatePeriod::from_index(index),
-        ));
+    window.on_select_range(move |idx| {
+        on_range(view::Action::Range(view::TimeRange::from_index(idx)))
     });
+    let on_sub = apply_action.clone();
+    window.on_select_subscription(move |idx| on_sub(view::Action::SelectSubscription(idx)));
+    let on_chat = apply_action.clone();
+    window.on_select_chat(move |idx| on_chat(view::Action::SelectChat(idx)));
+    let on_open_chat = apply_action.clone();
+    window.on_open_chat_from_overview(move |idx| {
+        on_open_chat(view::Action::OpenChatFromOverview(idx));
+    });
+    let on_sort = apply_action.clone();
+    window.on_set_chat_sort(move |idx| {
+        on_sort(view::Action::SetChatSort(view::ChatSort::from_index(idx)));
+    });
+
+    wire_preferences(&window, &prefs, &state);
 
     let url = connection::load().unwrap_or_else(|error| {
         window.set_settings_error(error.into());
-        window.set_editing(true);
+        window.set_active_page(3);
         reqwest::Url::parse(connection::DEFAULT).expect("valid loopback URL")
     });
     let base = url.as_str().trim_end_matches('/').to_owned();
@@ -63,6 +83,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let (change_url, changes) = mpsc::channel();
     let settings_window = window.as_weak();
     let settings_state = state.clone();
+    let settings_prefs = prefs.clone();
     window.on_connect(move |host, port| {
         let Some(window) = settings_window.upgrade() else {
             return;
@@ -77,17 +98,24 @@ fn main() -> Result<(), slint::PlatformError> {
                 window.set_saved_host(host.into());
                 window.set_saved_port(port.into());
                 window.set_source(base.clone().into());
-                window.set_editing(false);
                 window.set_settings_error("".into());
+                window.set_settings_notice("Saved and reconnecting...".into());
                 window.set_online(false);
                 window.set_status("Connecting".into());
+                let default_range = settings_prefs
+                    .lock()
+                    .map(|p| view::TimeRange::from_index(p.default_range))
+                    .unwrap_or(view::TimeRange::Week);
                 if let Ok(mut state) = settings_state.lock() {
-                    *state = view::State::overview();
+                    *state = view::State::new(default_range);
                     state.render(&window);
                 }
                 let _ = change_url.send(base);
             }
-            Err(error) => window.set_settings_error(error.into()),
+            Err(error) => {
+                window.set_settings_notice("".into());
+                window.set_settings_error(error.into());
+            }
         }
     });
 
@@ -111,6 +139,67 @@ fn main() -> Result<(), slint::PlatformError> {
     window.run()
 }
 
+/// Applies loaded theme mode, UI scale, and default time range to the Slint window.
+fn apply_preferences(window: &DemoWindow, prefs: &preferences::UiPreferences) {
+    let theme = window.global::<Theme>();
+    theme.set_mode(prefs.theme_mode);
+    theme.set_scale(prefs.ui_scale);
+    window.set_default_range(prefs.default_range);
+    window.set_time_range(prefs.default_range);
+}
+
+/// Connects theme, UI scaling, and default range callbacks to atomic disk persistence.
+fn wire_preferences(
+    window: &DemoWindow,
+    prefs: &Arc<Mutex<preferences::UiPreferences>>,
+    state: &Arc<Mutex<view::State>>,
+) {
+    let weak = window.as_weak();
+    let prefs_theme = prefs.clone();
+    window.on_set_theme(move |mode| {
+        if let Some(window) = weak.upgrade()
+            && let Ok(mut prefs) = prefs_theme.lock()
+        {
+            prefs.theme_mode = mode;
+            window.global::<Theme>().set_mode(mode);
+            let _ = preferences::save(&prefs);
+        }
+    });
+
+    let weak = window.as_weak();
+    let prefs_scale = prefs.clone();
+    window.on_set_scale(move |scale| {
+        let clamped = scale.clamp(0.85, 1.50);
+        if let Some(window) = weak.upgrade()
+            && let Ok(mut prefs) = prefs_scale.lock()
+        {
+            prefs.ui_scale = clamped;
+            window.global::<Theme>().set_scale(clamped);
+            let _ = preferences::save(&prefs);
+        }
+    });
+
+    let weak = window.as_weak();
+    let prefs_range = prefs.clone();
+    let state_range = state.clone();
+    window.on_set_default_range(move |range| {
+        if let Some(window) = weak.upgrade()
+            && let Ok(mut prefs) = prefs_range.lock()
+        {
+            prefs.default_range = range;
+            window.set_default_range(range);
+            let _ = preferences::save(&prefs);
+            if let Ok(mut state) = state_range.lock() {
+                state.apply(
+                    view::Action::Range(view::TimeRange::from_index(range)),
+                    &window,
+                );
+                state.render(&window);
+            }
+        }
+    });
+}
+
 /// Applies one background poll result onto the UI thread when it still matches the active server.
 fn apply_update(
     window: &DemoWindow,
@@ -129,6 +218,7 @@ fn apply_update(
                 state.render(window);
             }
             window.set_status("Live".into());
+            window.set_settings_notice("".into());
         }
         Update::Connected => window.set_status("Live".into()),
         Update::Offline(message) => window.set_status(message.into()),

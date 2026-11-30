@@ -1,7 +1,10 @@
-use crate::{Result, config, observe, quota, tokscale, watcher};
+use crate::{Result, config, quota, tokscale, watcher};
 use reqwest::blocking::Client;
 use std::{
-    env, mem,
+    env,
+    io::{BufRead, BufReader},
+    mem,
+    process::{Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -11,7 +14,6 @@ use std::{
     time::{Duration, Instant},
 };
 use token_tracker_protocol::{Batch, Checkpoint, Event, MAX_BATCH, Resume};
-use tokio::runtime::Runtime;
 use tokscale_core::BucketTimezone;
 use tracing::{info, warn};
 
@@ -34,7 +36,6 @@ pub fn run(continuous: bool) -> Result<()> {
     }
 
     let client = Client::builder().timeout(Duration::from_secs(30)).build()?;
-    let runtime = Runtime::new()?;
     let mut active_endpoint = None;
     loop {
         let result = match collector_endpoint(&id) {
@@ -43,7 +44,7 @@ pub fn run(continuous: bool) -> Result<()> {
                     info!(collector_id = %id, endpoint = %endpoint, continuous, "collector starting");
                     active_endpoint = Some(endpoint.clone());
                 }
-                connected(&runtime, &client, &id, &endpoint, continuous)
+                connected(&client, &id, &endpoint, continuous)
             }
             Err(err) => Err(err),
         };
@@ -95,16 +96,10 @@ fn endpoint_changed(id: &str, current: &str) -> bool {
 }
 
 /// Starts source discovery only after the server responds and drops all watches on a failed poll or upload.
-fn connected(
-    runtime: &Runtime,
-    client: &Client,
-    id: &str,
-    endpoint: &str,
-    continuous: bool,
-) -> Result<()> {
+fn connected(client: &Client, id: &str, endpoint: &str, continuous: bool) -> Result<()> {
     let mut remote = poll(client, endpoint)?;
     if !continuous {
-        let sequence = sync(runtime, client, endpoint, &remote)?;
+        let sequence = sync(client, endpoint, &remote, true)?;
         sample_quota(client, endpoint, sequence)?;
         return Ok(());
     }
@@ -117,10 +112,12 @@ fn connected(
     let mut _watcher = watcher::subscribe(&sources, wake.clone(), refresh.clone())?;
     let mut quota_due = Instant::now();
     let mut quota_pending = true;
+    let mut sync_completed_days = true;
 
     loop {
         let day = timezone.today();
-        let mut sequence = sync(runtime, client, endpoint, &remote)?;
+        let mut sequence = sync(client, endpoint, &remote, sync_completed_days)?;
+        sync_completed_days = false;
         quota_pending |= sequence != remote.last_committed_sequence;
 
         loop {
@@ -150,7 +147,11 @@ fn connected(
                 .send()?
                 .error_for_status()?
                 .json::<Checkpoint>()?;
-            if checkpoint.last_committed_sequence != sequence || timezone.today() != day {
+            if timezone.today() != day {
+                sync_completed_days = true;
+                break;
+            }
+            if checkpoint.last_committed_sequence != sequence {
                 break;
             }
         }
@@ -187,23 +188,69 @@ fn poll(client: &Client, endpoint: &str) -> Result<Resume> {
         .json()?)
 }
 
-/// Streams differences in bounded HTTP batches and discards unsent data on failure.
-fn sync(runtime: &Runtime, client: &Client, endpoint: &str, remote: &Resume) -> Result<i64> {
+/// Runs the Tokscale scan in a short-lived child process so the OS reclaims all scan memory on exit.
+fn sync(
+    client: &Client,
+    endpoint: &str,
+    remote: &Resume,
+    include_completed_days: bool,
+) -> Result<i64> {
+    let exe = env::current_exe()?;
+    let flag = if include_completed_days {
+        "--days"
+    } else {
+        "--chats"
+    };
+    let mut cmd = Command::new(exe);
+    cmd.args(["scan-worker", flag])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit());
+    if env::var_os("RAYON_NUM_THREADS").is_none() {
+        cmd.env("RAYON_NUM_THREADS", "2");
+    }
+
+    let mut child = cmd.spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        serde_json::to_writer(&mut stdin, remote)?;
+    }
+
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or("scan-worker stdout unavailable")?;
     let mut sequence = remote.last_committed_sequence;
     let mut events = Vec::new();
     let mut bytes = 0;
 
-    observe::scan(runtime, remote, &mut |event| {
-        let size = serde_json::to_vec(&event)?.len();
-        if !events.is_empty() && (events.len() == MAX_BATCH || bytes + size > MAX_BATCH_BYTES) {
-            sequence = post(client, endpoint, sequence, mem::take(&mut events))?;
-            bytes = 0;
+    let stream_result: Result<()> = (|| {
+        for line in BufReader::new(stdout).lines() {
+            let line = line?;
+            if line.trim().is_empty() {
+                continue;
+            }
+            let size = line.len();
+            let event: Event = serde_json::from_str(&line)?;
+            if !events.is_empty() && (events.len() == MAX_BATCH || bytes + size > MAX_BATCH_BYTES) {
+                sequence = post(client, endpoint, sequence, mem::take(&mut events))?;
+                bytes = 0;
+            }
+            events.push(event);
+            bytes += size;
         }
-        events.push(event);
-        bytes += size;
         Ok(())
-    })?;
+    })();
 
+    if let Err(err) = stream_result {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(err);
+    }
+
+    let status = child.wait()?;
+    if !status.success() {
+        return Err(format!("scan-worker exited with {status}").into());
+    }
     if !events.is_empty() {
         sequence = post(client, endpoint, sequence, events)?;
     }

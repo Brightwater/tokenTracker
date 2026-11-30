@@ -1,4 +1,7 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    collections::{BTreeMap, HashMap},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use axum::{
     Json,
@@ -6,23 +9,32 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use sqlx::SqlitePool;
-use token_tracker_protocol::dashboard::{Dashboard, QuotaPoint};
+use token_tracker_protocol::dashboard::{CollectorStatus, DailyModel, Dashboard, QuotaPoint};
 use tracing::error;
 
 use crate::{
-    database::dashboard::{self, QuotaSample, Snapshot, SnapshotData, SnapshotError},
+    database::dashboard::{
+        self, CollectorStatusRow, QuotaSample, Snapshot, SnapshotData, SnapshotError,
+    },
     pricing::PriceCatalog,
     quota,
+    routes::AppState,
 };
+
+/// Maximum age since a collector's last heartbeat or event before it is marked offline.
+const COLLECTOR_ONLINE_WINDOW_MS: i64 = 180_000;
 
 /// Returns a consistent snapshot of usage for the native dashboard.
 pub async fn get(
-    State(pool): State<SqlitePool>,
+    State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Response, StatusCode> {
-    let cached_revision = parse_etag_revision(&headers);
-    let snapshot = dashboard::load_snapshot(&pool, cached_revision)
+    let now_ms = current_time_ms();
+    let seen = state.collector_seen_snapshot();
+    let online_tag = online_fingerprint(&seen, now_ms);
+    let cached_revision = parse_etag_revision(&headers, &online_tag);
+
+    let snapshot = dashboard::load_snapshot(&state.pool, cached_revision)
         .await
         .map_err(|error| match error {
             SnapshotError::Unavailable(err) => {
@@ -38,23 +50,37 @@ pub async fn get(
     match snapshot {
         Snapshot::NotModified => Ok(StatusCode::NOT_MODIFIED.into_response()),
         Snapshot::Data(data) => {
-            let etag = format!("\"{}\"", data.revision);
-            let payload = build_dashboard(*data, current_time_ms());
+            let etag = format!("\"{}-{}\"", data.revision, online_tag);
+            let payload = build_dashboard(*data, &seen, now_ms);
             Ok(([(header::ETAG, etag)], Json(payload)).into_response())
         }
     }
 }
 
-/// Extracts the quoted integer revision from an `If-None-Match` request header when present.
-fn parse_etag_revision(headers: &HeaderMap) -> Option<i64> {
-    headers
+/// Builds a deterministic tag of currently online collector IDs so status flips bust ETag caches.
+fn online_fingerprint(seen: &HashMap<String, i64>, now_ms: i64) -> String {
+    let mut online: Vec<&str> = seen
+        .iter()
+        .filter(|(_, ts)| **ts > 0 && now_ms.saturating_sub(**ts) <= COLLECTOR_ONLINE_WINDOW_MS)
+        .map(|(id, _)| id.as_str())
+        .collect();
+    online.sort_unstable();
+    online.join(",")
+}
+
+/// Extracts the integer revision from an `If-None-Match` header only when the online tag still matches.
+fn parse_etag_revision(headers: &HeaderMap, expected_online_tag: &str) -> Option<i64> {
+    let raw = headers
         .get(header::IF_NONE_MATCH)?
         .to_str()
         .ok()?
         .strip_prefix('"')?
-        .strip_suffix('"')?
-        .parse()
-        .ok()
+        .strip_suffix('"')?;
+    let (rev, tag) = raw.split_once('-')?;
+    if tag != expected_online_tag {
+        return None;
+    }
+    rev.parse().ok()
 }
 
 /// Returns the current UTC timestamp in Unix milliseconds.
@@ -66,7 +92,7 @@ fn current_time_ms() -> i64 {
 }
 
 /// Formats raw snapshot rows into the public dashboard payload, applying centralized API pricing.
-fn build_dashboard(mut data: SnapshotData, now_ms: i64) -> Dashboard {
+fn build_dashboard(mut data: SnapshotData, seen: &HashMap<String, i64>, now_ms: i64) -> Dashboard {
     let catalog = PriceCatalog::from_rows(data.prices);
     for chat in &mut data.chats {
         if let Some(cost) =
@@ -75,6 +101,20 @@ fn build_dashboard(mut data: SnapshotData, now_ms: i64) -> Dashboard {
             chat.usd = Some(cost);
         }
     }
+    let days = data
+        .days
+        .into_iter()
+        .map(|day| {
+            let usd = catalog.calculate_cost(&day.model, day.provider.as_deref(), day.tokens);
+            DailyModel {
+                date: day.date,
+                model: day.model,
+                tokens: day.tokens,
+                usd,
+            }
+        })
+        .collect();
+
     for delta in &mut data.chat_deltas {
         if let Some(tokens) = delta.token_deltas
             && let Some(cost) =
@@ -91,16 +131,48 @@ fn build_dashboard(mut data: SnapshotData, now_ms: i64) -> Dashboard {
         &data.chat_deltas,
         now_ms,
     );
+    let collector_statuses = merge_collector_statuses(data.collector_statuses, seen, now_ms);
 
     Dashboard {
         chats: data.chats,
-        days: data.days,
+        days,
         activity: data.activity,
         quota: quota_points,
         estimates: analysis.estimates,
         subscription_values: analysis.subscription_values,
-        collectors: data.collectors,
+        collectors: data.collectors.max(collector_statuses.len() as i64),
+        collector_statuses,
     }
+}
+
+/// Merges persisted collector summaries with live in-memory heartbeats to compute online status.
+fn merge_collector_statuses(
+    persisted: Vec<CollectorStatusRow>,
+    seen: &HashMap<String, i64>,
+    now_ms: i64,
+) -> Vec<CollectorStatus> {
+    let mut merged: BTreeMap<String, (i64, i64)> = persisted
+        .into_iter()
+        .map(|row| (row.collector_id, (row.last_event_ms, row.chats)))
+        .collect();
+
+    for (id, heartbeat_ms) in seen {
+        merged
+            .entry(id.clone())
+            .and_modify(|(last_ms, _)| *last_ms = (*last_ms).max(*heartbeat_ms))
+            .or_insert((*heartbeat_ms, 0));
+    }
+
+    merged
+        .into_iter()
+        .map(|(collector_id, (last_seen_at_ms, chats))| CollectorStatus {
+            collector_id,
+            last_seen_at_ms,
+            online: last_seen_at_ms > 0
+                && now_ms.saturating_sub(last_seen_at_ms) <= COLLECTOR_ONLINE_WINDOW_MS,
+            chats,
+        })
+        .collect()
 }
 
 /// Converts one database quota sample into a labeled dashboard point.

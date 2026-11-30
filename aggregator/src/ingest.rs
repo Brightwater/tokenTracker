@@ -3,11 +3,13 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use sqlx::SqlitePool;
 use token_tracker_protocol::{Batch, Checkpoint, Event, MAX_BATCH, Resume};
 use tracing::error;
 
-use crate::database::ingest::{self, AppendError};
+use crate::{
+    database::ingest::{self, AppendError},
+    routes::AppState,
+};
 
 type ApiError = (StatusCode, &'static str);
 
@@ -54,10 +56,11 @@ fn validate_batch(batch: &Batch) -> Result<(), ApiError> {
 
 /// Returns zero for a new collector and the durable sequence for a returning collector.
 pub async fn checkpoint(
-    State(pool): State<SqlitePool>,
+    State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Checkpoint>, ApiError> {
-    let checkpoint = ingest::checkpoint(&pool, &id)
+    state.record_collector_seen(&id);
+    let checkpoint = ingest::checkpoint(&state.pool, &id)
         .await
         .map_err(database_error)?;
     Ok(Json(checkpoint))
@@ -65,25 +68,32 @@ pub async fn checkpoint(
 
 /// Returns one consistent database snapshot of the chat totals and completed days used to identify missing events.
 pub async fn resume(
-    State(pool): State<SqlitePool>,
+    State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Resume>, ApiError> {
-    let result = ingest::resume(&pool, &id).await.map_err(database_error)?;
+    state.record_collector_seen(&id);
+    let result = ingest::resume(&state.pool, &id)
+        .await
+        .map_err(database_error)?;
     Ok(Json(result))
 }
 
 /// Rejects a stale poll and commits consecutive events together with the collector checkpoint.
 pub async fn append(
-    State(pool): State<SqlitePool>,
+    State(state): State<AppState>,
     Path(id): Path<String>,
     Json(batch): Json<Batch>,
 ) -> Result<Json<Checkpoint>, ApiError> {
+    state.record_collector_seen(&id);
     validate_batch(&batch)?;
-    let checkpoint = ingest::append(&pool, &id, batch)
-        .await
-        .map_err(|error| match error {
-            AppendError::SequenceConflict => (StatusCode::CONFLICT, "poll the current checkpoint"),
-            AppendError::Database(err) => database_error(err),
-        })?;
+    let checkpoint =
+        ingest::append(&state.pool, &id, batch)
+            .await
+            .map_err(|error| match error {
+                AppendError::SequenceConflict => {
+                    (StatusCode::CONFLICT, "poll the current checkpoint")
+                }
+                AppendError::Database(err) => database_error(err),
+            })?;
     Ok(Json(checkpoint))
 }

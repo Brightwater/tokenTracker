@@ -1,380 +1,427 @@
-import { ScrollView, LineEdit } from "std-widgets.slint";
-import { Palette, Label, Small, Panel, Metric, Rule, Action } from "theme.slint";
-import { History, Bar } from "history.slint";
-export { Bar }
+import { Theme } from "theme.slint";
+import {
+    DailyBar,
+    HeatmapCell,
+    ModelShareRow,
+    PillButton,
+    QuotaSeriesPoint,
+    SparkBar,
+    StatusPill,
+} from "components.slint";
+import { OverviewView, RecentChatRow } from "overview.slint";
+import {
+    SubscriptionsView,
+    SubscriptionTab,
+    SubscriptionWindowCard,
+} from "subscriptions.slint";
+import { ChatListRow, ChatModelDetail, ChatsView } from "chats.slint";
+import { CollectorRow, SettingsView } from "settings.slint";
 
-import { ChatTable, Entry } from "chat-table.slint";
-export { Entry }
-import { QuotaPanel, Limit } from "quota-panel.slint";
-export { Limit }
-import { Estimates, EstimateRow } from "estimates.slint";
-export { EstimateRow }
+export {
+    Theme,
+    DailyBar,
+    SparkBar,
+    ModelShareRow,
+    HeatmapCell,
+    QuotaSeriesPoint,
+    RecentChatRow,
+    SubscriptionTab,
+    SubscriptionWindowCard,
+    ChatListRow,
+    ChatModelDetail,
+    CollectorRow,
+}
+
+component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <string> badge: "";
+    in property <bool> active: false;
+    callback clicked;
+
+    height: 36px * Theme.scale;
+    border-radius: Theme.radius-sm;
+    background: active ? Theme.bg-selected : (touch.has-hover ? Theme.bg-hover : transparent);
+
+    HorizontalLayout {
+        padding-left: Theme.space-md;
+        padding-right: Theme.space-sm;
+        spacing: Theme.space-sm;
+
+        Rectangle {
+            width: 3px * Theme.scale;
+            height: 16px * Theme.scale;
+            y: (parent.height - self.height) / 2;
+            border-radius: 2px;
+            background: root.active ? Theme.accent : transparent;
+        }
+
+        Text {
+            text: root.label;
+            font-size: Theme.font-sm;
+            font-weight: root.active ? 600 : 500;
+            color: root.active ? Theme.text-primary : Theme.text-secondary;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+
+        if root.badge != "": Text {
+            text: root.badge;
+            font-size: Theme.font-xs;
+            color: Theme.text-muted;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
 
 export component DemoWindow inherits Window {
     title: "Token Tracker";
-    preferred-width: 1130px;
+    preferred-width: 1240px;
     preferred-height: 820px;
-    min-width: 820px;
-    min-height: 570px;
-    background: Palette.bg;
-    default-font-family: "Inter";
+    min-width: 900px;
+    min-height: 600px;
+    background: Theme.bg-canvas;
 
+    // Navigation & Global State
+    in-out property <int> active-page: 0; // 0 = Overview, 1 = Subscriptions, 2 = Chats, 3 = Settings
+    in-out property <int> time-range: 1; // 0 = 24H, 1 = 7D, 2 = 30D, 3 = All
+    in property <bool> online: false;
     in property <string> status: "Connecting";
-    in property <bool> online;
-    in property <string> source;
-    in-out property <bool> editing;
-    in property <string> saved-host;
-    in property <string> saved-port;
-    in-out property <string> settings-error;
-    property <string> draft-host;
-    property <string> draft-port;
+    in property <string> source: "";
+    in property <string> collectors-summary: "0/0 online";
+
+    // Overview properties
+    in property <string> ov-period-label: "7D";
+    in property <string> ov-api-value: "$0.00";
+    in property <string> ov-api-subtitle: "";
+    in property <[SparkBar]> ov-usd-sparkline: [];
+    in property <string> ov-total-tokens: "0";
+    in property <string> ov-token-breakdown: "";
+    in property <[SparkBar]> ov-token-sparkline: [];
+    in property <string> ov-top-sub-name: "No active subscription";
+    in property <string> ov-top-sub-value: "—";
+    in property <string> ov-top-sub-subtitle: "";
+    in property <string> ov-top-sub-badge: "";
+    in property <bool> ov-top-sub-warn: false;
+    in property <float> ov-top-sub-progress: -1.0;
+    in property <string> ov-cache-rate: "—";
+    in property <string> ov-cache-subtitle: "";
+    in property <[DailyBar]> ov-daily-bars: [];
+    in-out property <bool> ov-chart-show-usd: false;
+    in property <[ModelShareRow]> ov-top-models: [];
+    in property <[HeatmapCell]> ov-heatmap: [];
+    in property <[RecentChatRow]> ov-recent-chats: [];
+
+    // Subscriptions properties
+    in property <[SubscriptionTab]> sub-tabs: [];
+    in property <int> sub-selected-tab: 0;
+    in property <string> sub-title: "No subscriptions tracked";
+    in property <string> sub-subtitle: "";
+    in property <string> sub-est-monthly: "—";
+    in property <string> sub-est-monthly-note: "";
+    in property <string> sub-est-monthly-badge: "";
+    in property <bool> sub-est-monthly-warn: false;
+    in property <string> sub-observed-value: "$0.00";
+    in property <string> sub-observed-note: "";
+    in property <string> sub-tokens: "0";
+    in property <string> sub-tokens-note: "";
+    in property <string> sub-cache-rate: "—";
+    in property <string> sub-cache-note: "";
+    in property <[SubscriptionWindowCard]> sub-windows: [];
+    in property <[QuotaSeriesPoint]> sub-history-points: [];
+    in property <string> sub-history-subtitle: "";
+    in property <[ModelShareRow]> sub-models: [];
+
+    // Chats properties
+    in property <[ChatListRow]> chat-rows: [];
+    in property <int> chat-selected-index: 0;
+    in property <int> chat-sort-mode: 0;
+    in property <string> chat-detail-title: "Select a chat";
+    in property <string> chat-detail-subtitle: "";
+    in property <string> chat-detail-tokens: "0";
+    in property <string> chat-detail-tokens-note: "";
+    in property <string> chat-detail-usd: "—";
+    in property <string> chat-detail-cache: "—";
+    in property <string> chat-detail-cache-note: "";
+    in property <string> chat-detail-messages: "0";
+    in property <[ChatModelDetail]> chat-detail-models: [];
+
+    // Settings properties
+    in-out property <string> saved-host: "";
+    in-out property <string> saved-port: "";
+    in property <string> settings-error: "";
+    in property <string> settings-notice: "";
+    in property <[CollectorRow]> collector-rows: [];
+    in property <int> default-range: 1;
+
+    // Callbacks
+    callback select-range(int);
+    callback select-subscription(int);
+    callback select-chat(int);
+    callback open-chat-from-overview(int);
+    callback set-chat-sort(int);
     callback connect(string, string);
+    callback set-theme(int);
+    callback set-scale(float);
+    callback set-default-range(int);
 
-    changed editing => {
-        if (root.editing) {
-            root.draft-host = root.saved-host;
-            root.draft-port = root.saved-port;
-        }
-    }
-
-    in property <string> heading;
-    in property <string> context;
-    in property <string> total;
-    in property <string> count-note;
-    in property <string> cost;
-    in property <string> cache;
-    in property <string> cache-note;
-    in property <string> quota-reset;
-    in property <string> quota-remaining;
-    in property <string> quota-used;
-    in property <string> quota-sampled;
-    in property <string> quota-value;
-    in property <string> quota-value-note;
-    in property <bool> quota-value-warn;
-    in property <[Entry]> entries;
-    in property <[Limit]> limits;
-    in property <[Bar]> bars;
-    in property <[string]> legend;
-    in property <[string]> ticks;
-    in property <string> chart-name;
-    in property <string> chart-note;
-    in property <string> chart-empty;
-    in property <bool> detail;
-    in property <bool> quota-mode;
-    in property <bool> long-range;
-    in property <bool> by-model;
-    in property <int> ranking;
-    in property <[EstimateRow]> estimate-rows;
-    in property <int> period-index;
-
-    callback select-entry(int);
-    callback select-quota(int);
-    callback overview();
-    callback range(bool);
-    callback grouping();
-    callback rank(int);
-    callback estimate-period(int);
-
-    VerticalLayout {
+    HorizontalLayout {
+        // Slim Sidebar
         Rectangle {
-            height: 54px;
-            background: #15191a;
-
-            HorizontalLayout {
-                padding-left: 26px;
-                padding-right: 26px;
-                spacing: 10px;
-
-                Rectangle {
-                    width: 28px;
-
-                    Rectangle {
-                        y: (parent.height - 28px) / 2;
-                        width: 28px;
-                        height: 28px;
-                        border-radius: 7px;
-                        background: Palette.mint;
-
-                        for height-px[i] in [7, 15, 11] : Rectangle {
-                            x: 6px + i * 6px;
-                            y: 20px - height-px * 1px;
-                            width: 4px;
-                            height: height-px * 1px;
-                            border-radius: 1px;
-                            background: #233b30;
-                        }
-                    }
-                }
-
-                Label {
-                    text: "Token Tracker";
-                    font-size: 16px;
-                    font-weight: 700;
-                }
-
-                Rectangle {
-                    horizontal-stretch: 1;
-                }
-
-                Small {
-                    text: root.source;
-                    horizontal-stretch: 0;
-                }
-
-                Rectangle {
-                    width: 7px;
-
-                    Rectangle {
-                        width: 7px;
-                        height: 7px;
-                        y: (parent.height - 7px) / 2;
-                        border-radius: 4px;
-                        background: root.online ? Palette.mint : Palette.apricot;
-                    }
-                }
-
-                Small {
-                    text: root.status;
-                    color: root.online ? Palette.mint : Palette.apricot;
-                }
-
-                VerticalLayout {
-                    alignment: center;
-
-                    Action {
-                        caption: "Connection";
-                        chosen => {
-                            root.settings-error = "";
-                            root.editing = true;
-                        }
-                    }
-                }
-            }
-        }
-
-        Rule {}
-
-        ScrollView {
-            content-width: self.visible-width;
+            width: Theme.sidebar-w;
+            background: Theme.bg-sidebar;
 
             VerticalLayout {
-                padding: 23px;
-                spacing: 14px;
+                padding: Theme.space-md;
+                spacing: Theme.space-sm;
 
+                // Brand header
                 HorizontalLayout {
+                    spacing: Theme.space-sm;
+                    padding-bottom: Theme.space-md;
+
+                    Rectangle {
+                        width: 24px * Theme.scale;
+                        height: 24px * Theme.scale;
+                        border-radius: 6px * Theme.scale;
+                        background: Theme.accent;
+
+                        Text {
+                            text: "T";
+                            font-size: Theme.font-md;
+                            font-weight: 800;
+                            color: Theme.text-on-accent;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
                     VerticalLayout {
-                        spacing: 3px;
-
-                        Label {
-                            text: root.heading == "" ? "Usage overview" : root.heading;
-                            font-size: 30px;
-                            font-weight: 650;
-                        }
-
-                        Small {
-                            text: root.context;
-                        }
-                    }
-
-                    Rectangle {
-                        horizontal-stretch: 1;
-                    }
-
-                    if root.detail || root.quota-mode : Action {
-                        caption: "‹  Overview";
-                        active: true;
-                        chosen => {
-                            root.overview();
-                            chart.selected = -1;
+                        alignment: center;
+                        Text {
+                            text: "Token Tracker";
+                            font-size: Theme.font-md;
+                            font-weight: 700;
+                            color: Theme.text-primary;
                         }
                     }
                 }
 
-                Panel {
-                    height: 102px;
-
-                    HorizontalLayout {
-                        padding-top: 12px;
-                        padding-bottom: 12px;
-
-                        Metric {
-                            name: root.quota-mode ? "WINDOW USED" : "TOTAL TOKENS";
-                            value: root.quota-mode ? root.quota-used : root.total;
-                            note: root.quota-mode ? root.quota-sampled : root.count-note;
-                        }
-
-                        Rectangle {
-                            width: 1px;
-                            background: Palette.line;
-                        }
-
-                        Metric {
-                            name: root.quota-mode ? "AVAILABLE" : "API VALUE";
-                            value: root.quota-mode ? root.quota-remaining : root.cost;
-                            note: root.quota-mode ? "Remaining in this window" : "Estimated at API rates";
-                            ink: Palette.mint;
-                        }
-
-                        Rectangle {
-                            width: 1px;
-                            background: Palette.line;
-                        }
-
-                        Metric {
-                            name: root.quota-mode ? "NEXT RESET" : "CACHED INPUT";
-                            value: root.quota-mode ? root.quota-reset : root.cache;
-                            note: root.quota-mode ? "Local time" : root.cache-note;
-                        }
-
-                        if root.quota-mode : Rectangle {
-                            width: 1px;
-                            background: Palette.line;
-                        }
-
-                        if root.quota-mode : Metric {
-                            name: "EST. SUB VALUE";
-                            value: root.quota-value;
-                            note: root.quota-value-note;
-                            ink: root.quota-value-warn ? Palette.apricot : Palette.mint;
-                        }
-                    }
+                // Navigation items
+                NavItem {
+                    label: "Overview";
+                    active: root.active-page == 0;
+                    clicked => { root.active-page = 0; }
+                }
+                NavItem {
+                    label: "Subscriptions";
+                    badge: root.sub-tabs.length > 0 ? "" + root.sub-tabs.length : "";
+                    active: root.active-page == 1;
+                    clicked => { root.active-page = 1; }
+                }
+                NavItem {
+                    label: "Chats";
+                    badge: root.chat-rows.length > 0 ? "" + root.chat-rows.length : "";
+                    active: root.active-page == 2;
+                    clicked => { root.active-page = 2; }
+                }
+                NavItem {
+                    label: "Settings";
+                    active: root.active-page == 3;
+                    clicked => { root.active-page = 3; }
                 }
 
+                Rectangle { vertical-stretch: 1; background: transparent; }
+
+                // Quick theme switcher in sidebar footer
                 HorizontalLayout {
-                    height: 260px;
-                    spacing: 14px;
-
-                    chart := History {
-                        horizontal-stretch: 3;
-                        bars: root.bars;
-                        legend: root.legend;
-                        ticks: root.ticks;
-                        long-range: root.long-range;
-                        by-model: root.by-model;
-                        quota: root.quota-mode;
-                        short-range: root.detail ? "24H" : "7D";
-                        heading: root.chart-name;
-                        subtitle: root.chart-note;
-                        empty-message: root.chart-empty;
-
-                        range(value) => {
-                            root.range(value);
-                        }
-
-                        grouping => {
-                            root.grouping();
-                        }
+                    spacing: 4px * Theme.scale;
+                    PillButton {
+                        horizontal-stretch: 1;
+                        label: "Light";
+                        active: Theme.mode == 0;
+                        clicked => { root.set-theme(0); }
                     }
-
-                    QuotaPanel {
-                        width: min(305px, root.width * 0.28);
-                        limits: root.limits;
-
-                        select-quota(index) => {
-                            root.select-quota(index);
-                            chart.selected = -1;
-                        }
+                    PillButton {
+                        horizontal-stretch: 1;
+                        label: "Dark";
+                        active: Theme.mode == 1;
+                        clicked => { root.set-theme(1); }
+                    }
+                    PillButton {
+                        horizontal-stretch: 1;
+                        label: "OLED";
+                        active: Theme.mode == 2;
+                        clicked => { root.set-theme(2); }
                     }
                 }
 
-                ChatTable {
-                    min-height: 240px;
-                    preferred-height: max(250px, root.height - 490px);
-                    entries: root.entries;
-                    detail: root.detail;
-                    quota-mode: root.quota-mode;
-                    ranking: root.ranking;
+                Rectangle { height: 1px; background: Theme.border; }
 
-                    rank(index) => {
-                        root.rank(index);
+                // Connection status footer
+                VerticalLayout {
+                    spacing: 4px * Theme.scale;
+                    HorizontalLayout {
+                        StatusPill {
+                            label: root.status;
+                            ok: root.online;
+                        }
                     }
-
-                    select-entry(index) => {
-                        root.select-entry(index);
-                        chart.selected = -1;
-                    }
-                }
-
-                Estimates {
-                    rows: root.estimate-rows;
-                    detail: root.detail;
-                    period: root.period-index;
-
-                    choose(index) => {
-                        root.estimate-period(index);
+                    Text {
+                        text: "Collectors: " + root.collectors-summary;
+                        font-size: Theme.font-xs;
+                        color: Theme.text-muted;
                     }
                 }
             }
         }
-    }
 
-    if root.editing : Rectangle {
-        background: #080a0bcc;
+        // Divider between sidebar and main content
+        Rectangle { width: 1px; background: Theme.border; }
 
-        TouchArea {}
+        // Main Workspace
+        VerticalLayout {
+            horizontal-stretch: 1;
 
-        Panel {
-            width: 420px;
-            height: 308px;
-
-            VerticalLayout {
-                spacing: 10px;
-                padding: 22px;
-
-                Label {
-                    text: "Aggregator connection";
-                    font-size: 22px;
-                    font-weight: 650;
-                }
-
-                Small {
-                    text: "Saved on this device";
-                }
-
-                Small {
-                    text: "Server address";
-                }
-
-                LineEdit {
-                    text <=> root.draft-host;
-                    placeholder-text: "192.168.1.10";
-                }
-
-                Small {
-                    text: "Port";
-                }
-
-                LineEdit {
-                    text <=> root.draft-port;
-                    accepted => {
-                        root.connect(root.draft-host, root.draft-port);
-                    }
-                }
-
-                Small {
-                    text: root.settings-error;
-                    color: Palette.apricot;
-                }
+            // Top Header Bar
+            Rectangle {
+                height: 54px * Theme.scale;
+                background: Theme.bg-canvas;
 
                 HorizontalLayout {
-                    alignment: end;
-                    spacing: 8px;
+                    padding-left: Theme.space-lg;
+                    padding-right: Theme.space-lg;
+                    spacing: Theme.space-md;
 
-                    Action {
-                        caption: "Cancel";
-                        chosen => {
-                            root.editing = false;
-                        }
+                    Text {
+                        text: root.active-page == 0 ? "Overview"
+                            : root.active-page == 1 ? "Subscriptions"
+                            : root.active-page == 2 ? "Chats"
+                            : "Settings & System";
+                        font-size: Theme.font-lg;
+                        font-weight: 700;
+                        color: Theme.text-primary;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
                     }
 
-                    Action {
-                        caption: "Save & connect";
-                        active: true;
-                        chosen => {
-                            root.connect(root.draft-host, root.draft-port);
+                    if root.active-page == 0: HorizontalLayout {
+                        spacing: 4px * Theme.scale;
+                        alignment: center;
+
+                        PillButton {
+                            label: "24H";
+                            active: root.time-range == 0;
+                            clicked => { root.select-range(0); }
+                        }
+                        PillButton {
+                            label: "7D";
+                            active: root.time-range == 1;
+                            clicked => { root.select-range(1); }
+                        }
+                        PillButton {
+                            label: "30D";
+                            active: root.time-range == 2;
+                            clicked => { root.select-range(2); }
+                        }
+                        PillButton {
+                            label: "All";
+                            active: root.time-range == 3;
+                            clicked => { root.select-range(3); }
                         }
                     }
                 }
+            }
+
+            Rectangle { height: 1px; background: Theme.border; }
+
+            // Active Page Body
+            if root.active-page == 0: OverviewView {
+                vertical-stretch: 1;
+                period-label: root.ov-period-label;
+                api-value: root.ov-api-value;
+                api-subtitle: root.ov-api-subtitle;
+                usd-sparkline: root.ov-usd-sparkline;
+                total-tokens: root.ov-total-tokens;
+                token-breakdown: root.ov-token-breakdown;
+                token-sparkline: root.ov-token-sparkline;
+                top-sub-name: root.ov-top-sub-name;
+                top-sub-value: root.ov-top-sub-value;
+                top-sub-subtitle: root.ov-top-sub-subtitle;
+                top-sub-badge: root.ov-top-sub-badge;
+                top-sub-warn: root.ov-top-sub-warn;
+                top-sub-progress: root.ov-top-sub-progress;
+                cache-rate: root.ov-cache-rate;
+                cache-subtitle: root.ov-cache-subtitle;
+                daily-bars: root.ov-daily-bars;
+                chart-show-usd <=> root.ov-chart-show-usd;
+                top-models: root.ov-top-models;
+                heatmap: root.ov-heatmap;
+                recent-chats: root.ov-recent-chats;
+                open-chat(idx) => { root.open-chat-from-overview(idx); }
+                open-subscriptions => { root.active-page = 1; }
+            }
+
+            if root.active-page == 1: SubscriptionsView {
+                vertical-stretch: 1;
+                tabs: root.sub-tabs;
+                selected-tab: root.sub-selected-tab;
+                selected-title: root.sub-title;
+                selected-subtitle: root.sub-subtitle;
+                est-monthly-value: root.sub-est-monthly;
+                est-monthly-note: root.sub-est-monthly-note;
+                est-monthly-badge: root.sub-est-monthly-badge;
+                est-monthly-warn: root.sub-est-monthly-warn;
+                observed-value: root.sub-observed-value;
+                observed-note: root.sub-observed-note;
+                sub-tokens: root.sub-tokens;
+                sub-tokens-note: root.sub-tokens-note;
+                sub-cache-rate: root.sub-cache-rate;
+                sub-cache-note: root.sub-cache-note;
+                windows: root.sub-windows;
+                history-points: root.sub-history-points;
+                history-subtitle: root.sub-history-subtitle;
+                models: root.sub-models;
+                select-subscription(idx) => { root.select-subscription(idx); }
+            }
+
+            if root.active-page == 2: ChatsView {
+                vertical-stretch: 1;
+                chats: root.chat-rows;
+                selected-index: root.chat-selected-index;
+                sort-mode: root.chat-sort-mode;
+                detail-title: root.chat-detail-title;
+                detail-subtitle: root.chat-detail-subtitle;
+                detail-tokens: root.chat-detail-tokens;
+                detail-tokens-note: root.chat-detail-tokens-note;
+                detail-usd: root.chat-detail-usd;
+                detail-cache: root.chat-detail-cache;
+                detail-cache-note: root.chat-detail-cache-note;
+                detail-messages: root.chat-detail-messages;
+                detail-models: root.chat-detail-models;
+                select-chat(idx) => { root.select-chat(idx); }
+                set-sort(mode) => { root.set-chat-sort(mode); }
+            }
+
+            if root.active-page == 3: SettingsView {
+                vertical-stretch: 1;
+                aggregator-online: root.online;
+                aggregator-status: root.status;
+                aggregator-url: root.source;
+                host-input <=> root.saved-host;
+                port-input <=> root.saved-port;
+                settings-error: root.settings-error;
+                settings-notice: root.settings-notice;
+                collectors: root.collector-rows;
+                default-range: root.default-range;
+                save-endpoint(host, port) => { root.connect(host, port); }
+                set-theme(mode) => { root.set-theme(mode); }
+                set-scale(scale) => { root.set-scale(scale); }
+                set-default-range(range) => { root.set-default-range(range); }
             }
         }
     }

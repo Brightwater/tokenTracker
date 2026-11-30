@@ -30,6 +30,12 @@ fn main() -> Result<()> {
             return config::run_command(&rest);
         }
         [cmd] if cmd == "agy-statusline" => return quota::run_agy_statusline(),
+        [cmd, flag] if cmd == "scan-worker" && flag == "--days" => {
+            return observe::run_scan_worker(true);
+        }
+        [cmd, flag] if cmd == "scan-worker" && flag == "--chats" => {
+            return observe::run_scan_worker(false);
+        }
         [cmd] if cmd == "chats" => tokscale::chats()?,
         [cmd] if cmd == "daily" => tokscale::daily()?,
         [cmd] if cmd == "quota" => serde_json::to_value(quota::fetch_all_standalone()?)?,

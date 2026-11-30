@@ -1,112 +1,69 @@
-export global Palette {
-    out property <color> bg: #101314;
-    out property <color> panel: #191d1e;
-    out property <color> line: #34393a;
-    out property <color> bright: #f2f0e9;
-    out property <color> dim: #a4aeaa;
-    out property <color> mint: #a6e6c8;
-    out property <color> apricot: #ffb588;
-    out property <color> blue: #91b4e2;
-    out property <color> lilac: #c2a5cf;
-    out property <color> yellow: #e9cc82;
-}
+// Central design system for Token Tracker: 3 modes (Light / Dark / OLED) + live UI scaling.
 
-export component Label inherits Text {
-    color: Palette.bright;
-    font-size: 14px;
-    vertical-alignment: center;
-    overflow: elide;
-}
+export global Theme {
+    // 0 = Light (off-white greyish), 1 = Dark (darker greyish green), 2 = OLED (true black + green)
+    in-out property <int> mode: 1;
+    // Live UI scale factor (0.85, 1.0, 1.15, 1.25, 1.50)
+    in-out property <float> scale: 1.0;
 
-export component Small inherits Label {
-    color: Palette.dim;
-    font-size: 12px;
-}
+    // Surfaces
+    out property <color> bg-canvas: mode == 0 ? #f3f5f4 : mode == 1 ? #18211e : #000000;
+    out property <color> bg-sidebar: mode == 0 ? #ebefec : mode == 1 ? #131b18 : #030504;
+    out property <color> bg-card: mode == 0 ? #ffffff : mode == 1 ? #202c27 : #0a100d;
+    out property <color> bg-elevated: mode == 0 ? #f6f8f7 : mode == 1 ? #283630 : #101815;
+    out property <color> bg-hover: mode == 0 ? #eef2ef : mode == 1 ? #2e3e37 : #15211c;
+    out property <color> bg-selected: mode == 0 ? #e1ede7 : mode == 1 ? #243d32 : #10261c;
+    out property <color> bg-input: mode == 0 ? #f8faf9 : mode == 1 ? #141c19 : #050807;
 
-export component Kicker inherits Small {
-    font-size: 11px;
-    font-weight: 650;
-    letter-spacing: 1.3px;
-}
+    // Borders
+    out property <color> border: mode == 0 ? #dce3df : mode == 1 ? #31423b : #1a2a23;
+    out property <color> border-strong: mode == 0 ? #c5d1cb : mode == 1 ? #40564d : #273f34;
+    out property <color> border-accent: mode == 0 ? #4a8f72 : mode == 1 ? #4da37e : #3a8062;
 
-export component Panel inherits Rectangle {
-    background: Palette.panel;
-    border-color: Palette.line;
-    border-width: 1px;
-    border-radius: 12px;
-}
+    // Typography
+    out property <color> text-primary: mode == 0 ? #16211c : mode == 1 ? #e7f0ec : #edf5f1;
+    out property <color> text-secondary: mode == 0 ? #4b5d54 : mode == 1 ? #9cb0a7 : #93a89e;
+    out property <color> text-muted: mode == 0 ? #74877d : mode == 1 ? #6c8077 : #62756c;
+    out property <color> text-on-accent: #ffffff;
 
-export component Action inherits Rectangle {
-    in property <string> caption;
-    in property <bool> active;
-    callback chosen;
+    // Green brand & status accents
+    out property <color> accent: mode == 0 ? #2b6e53 : mode == 1 ? #4ea882 : #52b58b;
+    out property <color> accent-soft: mode == 0 ? #2b6e5324 : mode == 1 ? #4ea88226 : #52b58b28;
+    out property <color> accent-strong: mode == 0 ? #1f553f : mode == 1 ? #63c299 : #68cc9f;
+    out property <color> warn: mode == 0 ? #b86b1a : mode == 1 ? #d99b52 : #e0a358;
+    out property <color> warn-soft: mode == 0 ? #b86b1a1f : mode == 1 ? #d99b5222 : #e0a35824;
+    out property <color> danger: mode == 0 ? #b93838 : mode == 1 ? #d96b6b : #e07070;
+    out property <color> danger-soft: mode == 0 ? #b938381c : mode == 1 ? #d96b6b20 : #e0707022;
 
-    height: 29px;
-    width: txt.preferred-width + 20px;
-    border-radius: 5px;
-    background: root.active ? #37413c : hit.has-hover ? #303736 : transparent;
-    accessible-role: button;
-    accessible-label: caption;
-    accessible-action-default => {
-        root.chosen();
-    }
-    forward-focus: keys;
-    border-width: keys.has-focus ? 1px : 0px;
-    border-color: Palette.mint;
+    // Chart palette (harmonious with greyish green)
+    out property <color> chart-input: mode == 0 ? #3b7ea1 : mode == 1 ? #5aa0c4 : #62add4;
+    out property <color> chart-output: mode == 0 ? #2b6e53 : mode == 1 ? #4ea882 : #52b58b;
+    out property <color> chart-cached: mode == 0 ? #8fa89b : mode == 1 ? #3f5c4f : #2d473b;
+    out property <color> chart-usd: mode == 0 ? #2b6e53 : mode == 1 ? #58b88f : #5ec498;
+    out property <color> chart-grid: mode == 0 ? #e6ece8 : mode == 1 ? #202c27 : #121c18;
 
-    txt := Small {
-        text: root.caption;
-        horizontal-alignment: center;
-        color: root.active ? Palette.mint : Palette.dim;
-    }
+    // Heatmap intensity ramp (0 = empty, 4 = peak)
+    out property <color> heat-0: mode == 0 ? #e6ece8 : mode == 1 ? #1b2521 : #0f1613;
+    out property <color> heat-1: mode == 0 ? #c3dfd0 : mode == 1 ? #234235 : #163327;
+    out property <color> heat-2: mode == 0 ? #86bfa2 : mode == 1 ? #2f664f : #1f543e;
+    out property <color> heat-3: mode == 0 ? #499672 : mode == 1 ? #3f8a6a : #327d5d;
+    out property <color> heat-4: mode == 0 ? #246347 : mode == 1 ? #58b88f : #52b58b;
 
-    keys := FocusScope {
-        key-pressed(event) => {
-            if (event.text == Key.Return || event.text == " ") {
-                root.chosen();
-                return accept;
-            }
-            return reject;
-        }
-    }
+    // Scaled typography
+    out property <length> font-xs: 10.5px * scale;
+    out property <length> font-sm: 12px * scale;
+    out property <length> font-md: 13.5px * scale;
+    out property <length> font-lg: 16px * scale;
+    out property <length> font-xl: 19px * scale;
+    out property <length> font-2xl: 24px * scale;
 
-    hit := TouchArea {
-        mouse-cursor: pointer;
-        clicked => {
-            keys.focus();
-            root.chosen();
-        }
-    }
-}
-
-export component Metric inherits VerticalLayout {
-    in property <string> name;
-    in property <string> value;
-    in property <string> note;
-    in property <color> ink: Palette.bright;
-
-    spacing: 4px;
-    padding-left: 19px;
-    padding-right: 12px;
-    alignment: center;
-
-    Kicker {
-        text: root.name;
-    }
-
-    Label {
-        text: root.value;
-        font-size: 32px;
-        font-weight: 650;
-        color: root.ink;
-    }
-
-    Small {
-        text: root.note;
-    }
-}
-
-export component Rule inherits Rectangle {
-    height: 1px;
-    background: Palette.line;
+    // Scaled spacing & radii
+    out property <length> space-xs: 5px * scale;
+    out property <length> space-sm: 8px * scale;
+    out property <length> space-md: 14px * scale;
+    out property <length> space-lg: 20px * scale;
+    out property <length> radius-sm: 6px * scale;
+    out property <length> radius-md: 10px * scale;
+    out property <length> radius-lg: 12px * scale;
+    out property <length> sidebar-w: 208px * scale;
 }

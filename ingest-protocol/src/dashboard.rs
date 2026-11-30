@@ -12,6 +12,16 @@ pub struct Dashboard {
     #[serde(default)]
     pub subscription_values: Vec<SubscriptionValue>,
     pub collectors: i64,
+    #[serde(default)]
+    pub collector_statuses: Vec<CollectorStatus>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct CollectorStatus {
+    pub collector_id: String,
+    pub last_seen_at_ms: i64,
+    pub online: bool,
+    pub chats: i64,
 }
 
 #[derive(Clone, Eq, Hash, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
@@ -29,6 +39,8 @@ pub struct ChatModel {
     pub tokens: Tokens,
     pub messages: i64,
     pub usd: Option<f64>,
+    #[serde(default)]
+    pub last_active_at_ms: i64,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -36,6 +48,8 @@ pub struct DailyModel {
     pub date: String,
     pub model: String,
     pub tokens: Tokens,
+    #[serde(default)]
+    pub usd: Option<f64>,
 }
 
 #[derive(Deserialize, Serialize)]

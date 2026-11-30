@@ -1,6 +1,7 @@
 SELECT
     usage_date,
     model,
+    max(NULLIF(model_provider, '')) AS model_provider,
     sum(input_tokens) AS input_tokens,
     sum(cache_read_tokens) AS cache_read_tokens,
     sum(cache_write_tokens) AS cache_write_tokens,
