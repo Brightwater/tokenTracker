@@ -59,6 +59,16 @@ pub fn sources(settings: &ScannerSettings) -> Result<Sources> {
             .cloned()
             .map(|p| (ClientId::OpenCode.as_str().to_owned(), p)),
     );
+    // Antigravity stores conversation DBs in `.../conversations` and live transcripts in sibling `.../brain`.
+    let antigravity_brains: Vec<(String, PathBuf)> = client_roots
+        .iter()
+        .filter(|(client, root)| {
+            client.starts_with("antigravity")
+                && root.file_name().and_then(|n| n.to_str()) == Some("conversations")
+        })
+        .filter_map(|(client, root)| Some((client.clone(), root.parent()?.join("brain"))))
+        .collect();
+    client_roots.extend(antigravity_brains);
     client_roots.retain(|(_, root)| root.is_absolute());
     let roots: Vec<PathBuf> = client_roots.iter().map(|(_, p)| p.clone()).collect();
     let opencode = PathBuf::from(ClientId::OpenCode.data().root.resolve(home)).join("opencode");

@@ -68,7 +68,7 @@ fn walk_recent_transcripts(
         let path = entry.path();
         if file_type.is_dir() {
             walk_recent_transcripts(client, &path, cutoff_ms, depth + 1, found);
-        } else if file_type.is_file() && is_transcript_file(&path) {
+        } else if file_type.is_file() && is_transcript_file(client, &path) {
             let Some(mtime_ms) = file_mtime_ms(&path) else {
                 continue;
             };
@@ -121,7 +121,7 @@ fn session_id_from_path(client: &str, path: &Path) -> Option<String> {
 }
 
 /// Returns true for compact JSON/JSONL transcript files eligible for live activity tailing.
-fn is_transcript_file(path: &Path) -> bool {
+fn is_transcript_file(client: &str, path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
@@ -133,10 +133,16 @@ fn is_transcript_file(path: &Path) -> bool {
     {
         return false;
     }
-    matches!(
-        path.extension().and_then(|e| e.to_str()),
-        Some("jsonl" | "json")
-    )
+    let ext = path.extension().and_then(|e| e.to_str());
+    let lower = client.to_ascii_lowercase();
+    if lower.contains("antigravity") {
+        return name == "transcript.jsonl"
+            || (ext == Some("jsonl") && !path.components().any(|c| c.as_os_str() == "brain"));
+    }
+    if lower.contains("claude") || lower.contains("codex") {
+        return ext == Some("jsonl");
+    }
+    matches!(ext, Some("jsonl" | "json"))
 }
 
 /// Reads a file's modification time as UTC Unix milliseconds truncated to whole seconds.
@@ -398,5 +404,37 @@ mod tests {
             detect("opencode", &opencode).as_deref(),
             Some("Editing app.rs")
         );
+    }
+
+    #[test]
+    fn scans_antigravity_brain_transcript_and_ignores_message_json() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let brain = dir.path().join("brain");
+        let logs = brain
+            .join("conv-123")
+            .join(".system_generated")
+            .join("logs");
+        let messages = brain
+            .join("conv-123")
+            .join(".system_generated")
+            .join("messages");
+        fs::create_dir_all(&logs).expect("mkdir logs");
+        fs::create_dir_all(&messages).expect("mkdir messages");
+
+        fs::write(
+            logs.join("transcript.jsonl"),
+            r#"{"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"run_command"}]}"#,
+        )
+        .expect("write transcript");
+        fs::write(messages.join("msg.json"), r#"{"ignored":true}"#).expect("write msg");
+
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time")
+            .as_millis() as i64;
+        let found = scan_active_sessions(&[("antigravity-cli".into(), brain)], now_ms);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].session_id, "conv-123");
+        assert_eq!(found[0].status, "Running command");
     }
 }
