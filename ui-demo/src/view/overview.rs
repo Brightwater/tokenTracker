@@ -16,17 +16,17 @@ const RECENT_SUB_WINDOW_HOURS: i64 = 24;
 
 /// Aggregated bucket used to build daily or hourly chart points and KPI sparklines.
 #[derive(Default, Clone, Copy)]
-struct BucketTotals {
-    tokens: Tokens,
-    usd: f64,
-    has_usd: bool,
+pub(super) struct BucketTotals {
+    pub(super) tokens: Tokens,
+    pub(super) usd: f64,
+    pub(super) has_usd: bool,
 }
 
 /// One labeled time bucket in the Usage Trend series before axis normalization.
-struct TrendBucket {
-    label: String,
-    full_date: String,
-    totals: BucketTotals,
+pub(super) struct TrendBucket {
+    pub(super) label: String,
+    pub(super) full_date: String,
+    pub(super) totals: BucketTotals,
 }
 
 /// Aggregated Overview totals, chart buckets, and per-model breakdown for one selected time range.
@@ -48,7 +48,7 @@ struct GroupedChat<'a> {
 
 impl BucketTotals {
     /// Accumulates token counts and optional USD cost into this bucket.
-    fn add(&mut self, tokens: Tokens, usd: Option<f64>) {
+    pub(super) fn add(&mut self, tokens: Tokens, usd: Option<f64>) {
         self.tokens = add_tokens(self.tokens, tokens);
         if let Some(cost) = usd {
             self.usd += cost;
@@ -161,7 +161,7 @@ impl State {
     }
 
     /// Derives an approximate USD-per-token rate per model from priced chat rows for live activity buckets.
-    fn estimate_model_unit_rates(&self) -> HashMap<String, f64> {
+    pub(super) fn estimate_model_unit_rates(&self) -> HashMap<String, f64> {
         let mut acc: HashMap<String, (i64, f64)> = HashMap::new();
         for chat in &self.data.chats {
             let total = chat.tokens.total();
@@ -748,7 +748,7 @@ fn build_all_time_series(
 }
 
 /// Builds the rasterized line/area chart image, normalized Slint points, and Y-axis tick labels.
-fn build_trend_chart(
+pub(super) fn build_trend_chart(
     series: &[TrendBucket],
     show_usd: bool,
     theme_mode: i32,

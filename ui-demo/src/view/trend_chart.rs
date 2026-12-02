@@ -40,6 +40,34 @@ pub fn nice_ceiling(raw_max: f64, is_usd: bool) -> f64 {
     nice_mult * base
 }
 
+/// Computes a clean percentage Y-axis ceiling divisible by 3 (or 100.0 for full-scale).
+pub fn nice_percent_ceiling(raw_max: f64) -> f64 {
+    if raw_max <= 0.0 {
+        return 15.0;
+    }
+    let candidates = [
+        1.5, 3.0, 6.0, 9.0, 15.0, 30.0, 45.0, 60.0, 75.0, 90.0, 100.0, 150.0, 300.0, 600.0,
+    ];
+    candidates
+        .into_iter()
+        .find(|&c| c >= raw_max - 1e-9)
+        .unwrap_or_else(|| nice_ceiling(raw_max, false))
+}
+
+/// Formats the four percentage Y-axis tick labels from top (`max`) to bottom (`0%`).
+pub fn percent_y_ticks(y_max: f64) -> [String; 4] {
+    let steps = [y_max, y_max * (2.0 / 3.0), y_max / 3.0, 0.0];
+    steps.map(|val| {
+        if val <= 1e-9 {
+            "0%".into()
+        } else if y_max < 6.0 {
+            format!("{val:.1}%")
+        } else {
+            format!("{:.0}%", val.round())
+        }
+    })
+}
+
 /// Formats the four Y-axis tick labels from top (`max`) to bottom (`0`).
 pub fn y_axis_ticks(y_max: f64, is_usd: bool) -> [String; 4] {
     let steps = [y_max, y_max * (2.0 / 3.0), y_max / 3.0, 0.0];
@@ -84,20 +112,98 @@ pub fn render_trend_image(
     let h = ss_h as f32;
     let px = dpr.clamp(1.0, 3.0) * SSAA as f32;
 
-    if coords.is_empty() {
-        return downsample_to_image(&pixmap, target_w, target_h);
+    if !coords.is_empty() {
+        let pts: Vec<(f32, f32)> = coords.iter().map(|&(nx, ny)| (nx * w, ny * h)).collect();
+        draw_series(
+            &mut pixmap,
+            &pts,
+            &palette,
+            PLOT_TOP * h,
+            PLOT_BOTTOM * h,
+            px,
+            true,
+        );
     }
 
-    let pts: Vec<(f32, f32)> = coords.iter().map(|&(nx, ny)| (nx * w, ny * h)).collect();
+    downsample_to_image(&pixmap, target_w, target_h)
+}
+
+/// Rasterizes up to two overlaid smooth line series (e.g. 5h + Weekly quota) at 2x supersampling.
+pub fn render_dual_line_image(
+    primary_coords: &[(f32, f32)],
+    secondary_coords: &[(f32, f32)],
+    theme_mode: i32,
+    phys_w: u32,
+    phys_h: u32,
+    dpr: f32,
+) -> Image {
+    let target_w = phys_w.clamp(120, 2400);
+    let target_h = phys_h.clamp(80, 1000);
+    let ss_w = target_w * SSAA;
+    let ss_h = target_h * SSAA;
+
+    let Some(mut pixmap) = Pixmap::new(ss_w, ss_h) else {
+        return Image::default();
+    };
+    let w = ss_w as f32;
+    let h = ss_h as f32;
     let top_y = PLOT_TOP * h;
     let baseline_y = PLOT_BOTTOM * h;
+    let px = dpr.clamp(1.0, 3.0) * SSAA as f32;
 
+    if !secondary_coords.is_empty() {
+        let secondary_palette = palette_secondary(theme_mode);
+        let pts: Vec<(f32, f32)> = secondary_coords
+            .iter()
+            .map(|&(nx, ny)| (nx * w, ny * h))
+            .collect();
+        draw_series(
+            &mut pixmap,
+            &pts,
+            &secondary_palette,
+            top_y,
+            baseline_y,
+            px,
+            false,
+        );
+    }
+
+    if !primary_coords.is_empty() {
+        let primary_palette = palette_for(theme_mode, true);
+        let pts: Vec<(f32, f32)> = primary_coords
+            .iter()
+            .map(|&(nx, ny)| (nx * w, ny * h))
+            .collect();
+        draw_series(
+            &mut pixmap,
+            &pts,
+            &primary_palette,
+            top_y,
+            baseline_y,
+            px,
+            true,
+        );
+    }
+
+    downsample_to_image(&pixmap, target_w, target_h)
+}
+
+/// Renders one spline curve, optional gradient fill, outer halo, and markers onto the pixmap.
+fn draw_series(
+    pixmap: &mut Pixmap,
+    pts: &[(f32, f32)],
+    palette: &ChartPalette,
+    top_y: f32,
+    baseline_y: f32,
+    px: f32,
+    with_fill: bool,
+) {
     if pts.len() >= 2 {
-        let tangents = smooth_monotone_tangents(&pts);
-        if let Some(area_path) = build_area_path(&pts, &tangents, top_y, baseline_y) {
-            fill_area(&mut pixmap, &area_path, top_y, baseline_y, &palette);
+        let tangents = smooth_monotone_tangents(pts);
+        if with_fill && let Some(area_path) = build_area_path(pts, &tangents, top_y, baseline_y) {
+            fill_area(pixmap, &area_path, top_y, baseline_y, palette);
         }
-        if let Some(line_path) = build_curve_path(&pts, &tangents, top_y, baseline_y) {
+        if let Some(line_path) = build_curve_path(pts, &tangents, top_y, baseline_y) {
             // Soft outer halo smooths line edges against both light and dark surfaces.
             let mut glow_paint = Paint {
                 anti_alias: true,
@@ -139,8 +245,7 @@ pub fn render_trend_image(
         }
     }
 
-    draw_markers(&mut pixmap, &pts, px, &palette);
-    downsample_to_image(&pixmap, target_w, target_h)
+    draw_markers(pixmap, pts, px, palette);
 }
 
 /// Formats a single Y-axis tick label cleanly for USD or compact token counts.
@@ -200,6 +305,28 @@ fn palette_for(theme_mode: i32, is_usd: bool) -> ChartPalette {
         line: Color::from_rgba8(r, g, b, 255),
         glow: Color::from_rgba8(r, g, b, if theme_mode == 0 { 32 } else { 44 }),
         fill_top: Color::from_rgba8(r, g, b, if theme_mode == 0 { 64 } else { 82 }),
+        fill_bottom: Color::from_rgba8(r, g, b, 0),
+        ring_bg: Color::from_rgba8(br, bg, bb, 255),
+    }
+}
+
+/// Selects contrasting warm amber colors for the secondary line in dual-line quota charts.
+fn palette_secondary(theme_mode: i32) -> ChartPalette {
+    let (r, g, b) = match theme_mode {
+        0 => (184, 107, 26), // Light: Theme.warn #b86b1a
+        1 => (217, 155, 82), // Dark: Theme.warn #d99b52
+        _ => (224, 163, 88), // OLED: Theme.warn #e0a358
+    };
+    let (br, bg, bb) = match theme_mode {
+        0 => (255, 255, 255),
+        1 => (32, 44, 39),
+        _ => (0, 0, 0),
+    };
+
+    ChartPalette {
+        line: Color::from_rgba8(r, g, b, 255),
+        glow: Color::from_rgba8(r, g, b, if theme_mode == 0 { 28 } else { 38 }),
+        fill_top: Color::from_rgba8(r, g, b, 0),
         fill_bottom: Color::from_rgba8(r, g, b, 0),
         ring_bg: Color::from_rgba8(br, bg, bb, 255),
     }

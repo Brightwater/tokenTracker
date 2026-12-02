@@ -14,7 +14,8 @@ use tracing::error;
 
 use crate::{
     database::dashboard::{
-        self, CollectorStatusRow, QuotaSample, Snapshot, SnapshotData, SnapshotError,
+        self, CollectorStatusRow, QuotaHistoryRow, QuotaSample, Snapshot, SnapshotData,
+        SnapshotError,
     },
     pricing::PriceCatalog,
     quota,
@@ -151,7 +152,7 @@ fn build_dashboard(
         }
     }
 
-    let quota_points = data.quota.into_iter().map(format_quota_point).collect();
+    let quota_points = summarize_quota_history(&data.quota_history, data.quota, now_ms);
     let analysis = quota::analyze(
         &data.quota_history,
         &data.collector_accounts,
@@ -202,6 +203,143 @@ fn merge_collector_statuses(
         .collect()
 }
 
+/// Aggregates raw quota history into compact time buckets with reset-aware burn deltas.
+fn summarize_quota_history(
+    history: &[QuotaHistoryRow],
+    fallback_samples: Vec<QuotaSample>,
+    now_ms: i64,
+) -> Vec<QuotaPoint> {
+    const DAY_MS: i64 = 24 * 3_600_000;
+    const QUARTER_HOUR_MS: i64 = 900_000;
+    const HOUR_MS: i64 = 3_600_000;
+    const RESET_JITTER_MS: i64 = 60_000;
+
+    type SeriesKey = (String, String, String, String);
+    let mut series: BTreeMap<SeriesKey, Vec<&QuotaHistoryRow>> = BTreeMap::new();
+    for row in history {
+        let account = quota::account_label(
+            &row.provider,
+            row.account_id,
+            row.provider_account_id.as_deref(),
+            row.account_id
+                .is_none()
+                .then_some(row.collector_id.as_str()),
+        );
+        series
+            .entry((
+                row.provider.clone(),
+                account,
+                row.window_name.clone(),
+                row.limiter.clone(),
+            ))
+            .or_default()
+            .push(row);
+    }
+
+    let recent_cutoff = now_ms - DAY_MS;
+    let mut points = Vec::new();
+    let mut seen_keys = std::collections::HashSet::with_capacity(series.len());
+
+    for ((provider, account, window, limit), mut rows) in series {
+        seen_keys.insert((
+            provider.clone(),
+            account.clone(),
+            window.clone(),
+            limit.clone(),
+        ));
+        rows.sort_by_key(|r| r.time_ms);
+
+        // Keep the last reading for duplicate timestamps before computing step deltas.
+        let mut deduped: Vec<&QuotaHistoryRow> = Vec::with_capacity(rows.len());
+        for row in rows {
+            if let Some(last) = deduped.last_mut()
+                && last.time_ms == row.time_ms
+            {
+                *last = row;
+            } else {
+                deduped.push(row);
+            }
+        }
+
+        struct BucketAcc {
+            burn: f64,
+            latest_time_ms: i64,
+            reset_ms: Option<i64>,
+            used: f64,
+        }
+
+        // Bucket key is (bucket_size_ms, bucket_start_ms) so 15m and 1h boundaries never collide.
+        let mut buckets: BTreeMap<(i64, i64), BucketAcc> = BTreeMap::new();
+        for (idx, row) in deduped.iter().enumerate() {
+            let step_burn = if idx == 0 {
+                0.0
+            } else {
+                let prev = deduped[idx - 1];
+                let reset_advanced = match (prev.resets_at_ms, row.resets_at_ms) {
+                    (Some(prev_reset), Some(curr_reset)) => {
+                        curr_reset > prev_reset + RESET_JITTER_MS
+                    }
+                    _ => false,
+                };
+                if reset_advanced || row.used_percent + 5.0 < prev.used_percent {
+                    row.used_percent.max(0.0)
+                } else {
+                    (row.used_percent - prev.used_percent).max(0.0)
+                }
+            };
+
+            let bucket_ms = if row.time_ms >= recent_cutoff {
+                QUARTER_HOUR_MS
+            } else {
+                HOUR_MS
+            };
+            let bucket_start = row.time_ms.div_euclid(bucket_ms) * bucket_ms;
+            let entry = buckets
+                .entry((bucket_ms, bucket_start))
+                .or_insert(BucketAcc {
+                    burn: 0.0,
+                    latest_time_ms: row.time_ms,
+                    reset_ms: row.resets_at_ms,
+                    used: row.used_percent,
+                });
+            entry.burn += step_burn;
+            if row.time_ms >= entry.latest_time_ms {
+                entry.latest_time_ms = row.time_ms;
+                entry.reset_ms = row.resets_at_ms;
+                entry.used = row.used_percent;
+            }
+        }
+
+        for (_, acc) in buckets {
+            points.push(QuotaPoint {
+                provider: provider.clone(),
+                account: account.clone(),
+                window: window.clone(),
+                limit: limit.clone(),
+                time_ms: acc.latest_time_ms,
+                reset_ms: acc.reset_ms,
+                used: acc.used,
+                burn: Some(acc.burn),
+            });
+        }
+    }
+
+    for sample in fallback_samples {
+        let pt = format_quota_point(sample);
+        let key = (
+            pt.provider.clone(),
+            pt.account.clone(),
+            pt.window.clone(),
+            pt.limit.clone(),
+        );
+        if !seen_keys.contains(&key) {
+            points.push(pt);
+        }
+    }
+
+    points
+}
+
 /// Converts one database quota sample into a labeled dashboard point.
 fn format_quota_point(sample: QuotaSample) -> QuotaPoint {
     let account = quota::account_label(
@@ -218,5 +356,6 @@ fn format_quota_point(sample: QuotaSample) -> QuotaPoint {
         time_ms: sample.time_ms,
         reset_ms: sample.reset_ms,
         used: sample.used,
+        burn: None,
     }
 }

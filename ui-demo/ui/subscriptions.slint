@@ -2,13 +2,15 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import {
     Card,
+    DualLinePoint,
+    DualQuotaChart,
     MetricCard,
     ModelShareList,
     ModelShareRow,
     PillButton,
     ProgressBar,
-    QuotaHistoryChart,
-    QuotaSeriesPoint,
+    TrendPoint,
+    UsageTrendChart,
 } from "components.slint";
 
 export struct SubscriptionTab {
@@ -48,11 +50,33 @@ export component SubscriptionsView inherits ScrollView {
     in property <string> sub-cache-note: "Across matching models";
 
     in property <[SubscriptionWindowCard]> windows: [];
-    in property <[QuotaSeriesPoint]> history-points: [];
-    in property <string> history-subtitle: "";
+    in property <int> sub-range: 0; // 0=24h, 1=7d, 2=30d
+
+    in property <string> burn-subtitle: "";
+    in property <string> quota-primary-label: "";
+    in property <string> quota-secondary-label: "";
+    in property <image> burn-image;
+    in property <[DualLinePoint]> burn-points: [];
+    in property <[string]> burn-y-ticks: [];
+
+    in property <string> cum-subtitle: "";
+    in property <image> cum-image;
+    in property <[DualLinePoint]> cum-points: [];
+    in property <[string]> cum-y-ticks: [];
+
+    in property <string> trend-subtitle: "";
+    in property <image> trend-image;
+    in property <[TrendPoint]> trend-points: [];
+    in property <[string]> trend-y-ticks: [];
+    in property <bool> chart-show-usd: false;
+
     in property <[ModelShareRow]> models: [];
 
     callback select-subscription(int);
+    callback select-sub-range(int);
+    callback toggle-sub-chart-mode(bool);
+    callback quota-chart-resized(int, int);
+    callback trend-chart-resized(int, int);
 
     VerticalLayout {
         padding: Theme.space-lg;
@@ -179,15 +203,79 @@ export component SubscriptionsView inherits ScrollView {
             }
         }
 
-        // Quota Burn Chart + Models Used
+        // Chart timeframe selector
+        HorizontalLayout {
+            spacing: Theme.space-sm;
+            alignment: start;
+
+            Text {
+                text: "History Window";
+                font-size: Theme.font-xs;
+                font-weight: 600;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+            }
+
+            PillButton {
+                label: "24h";
+                active: root.sub-range == 0;
+                clicked => { root.select-sub-range(0); }
+            }
+            PillButton {
+                label: "7d";
+                active: root.sub-range == 1;
+                clicked => { root.select-sub-range(1); }
+            }
+            PillButton {
+                label: "30d";
+                active: root.sub-range == 2;
+                clicked => { root.select-sub-range(2); }
+            }
+        }
+
+        // Row 1: Point-in-Time Quota Burn + Cumulative Quota Usage (dual-line 5h & Weekly)
         HorizontalLayout {
             spacing: Theme.space-md;
 
-            QuotaHistoryChart {
+            DualQuotaChart {
+                horizontal-stretch: 1;
+                title: "Point-in-Time Quota Burn";
+                subtitle: root.burn-subtitle;
+                primary-label: root.quota-primary-label;
+                secondary-label: root.quota-secondary-label;
+                chart-image: root.burn-image;
+                points: root.burn-points;
+                y-ticks: root.burn-y-ticks;
+                chart-resized(w, h) => { root.quota-chart-resized(w, h); }
+            }
+
+            DualQuotaChart {
+                horizontal-stretch: 1;
+                title: "Cumulative Quota Usage";
+                subtitle: root.cum-subtitle;
+                primary-label: root.quota-primary-label;
+                secondary-label: root.quota-secondary-label;
+                chart-image: root.cum-image;
+                points: root.cum-points;
+                y-ticks: root.cum-y-ticks;
+                chart-resized(w, h) => { root.quota-chart-resized(w, h); }
+            }
+        }
+
+        // Row 2: Subscription Usage Trend (Tokens / API $) + Models Used
+        HorizontalLayout {
+            spacing: Theme.space-md;
+
+            UsageTrendChart {
                 horizontal-stretch: 2;
-                title: "Quota Burn History";
-                subtitle: root.history-subtitle;
-                points: root.history-points;
+                title: "Subscription Usage Trend";
+                subtitle: root.trend-subtitle;
+                chart-image: root.trend-image;
+                points: root.trend-points;
+                y-ticks: root.trend-y-ticks;
+                show-usd: root.chart-show-usd;
+                toggle-mode(usd) => { root.toggle-sub-chart-mode(usd); }
+                chart-resized(w, h) => { root.trend-chart-resized(w, h); }
             }
 
             ModelShareList {

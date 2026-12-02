@@ -1,9 +1,9 @@
 import { Theme } from "theme.slint";
 import {
+    DualLinePoint,
     HeatmapCell,
     ModelShareRow,
     PillButton,
-    QuotaSeriesPoint,
     SparkBar,
     StatusPill,
     TrendPoint,
@@ -20,10 +20,10 @@ import { CollectorRow, SettingsView } from "settings.slint";
 export {
     Theme,
     TrendPoint,
+    DualLinePoint,
     SparkBar,
     ModelShareRow,
     HeatmapCell,
-    QuotaSeriesPoint,
     RecentChatRow,
     SubscriptionTab,
     SubscriptionWindowCard,
@@ -139,8 +139,22 @@ export component DemoWindow inherits Window {
     in property <string> sub-cache-rate: "—";
     in property <string> sub-cache-note: "";
     in property <[SubscriptionWindowCard]> sub-windows: [];
-    in property <[QuotaSeriesPoint]> sub-history-points: [];
-    in property <string> sub-history-subtitle: "";
+    in property <int> sub-range: 0;
+    in property <string> sub-quota-primary-label: "";
+    in property <string> sub-quota-secondary-label: "";
+    in property <string> sub-burn-subtitle: "";
+    in property <image> sub-burn-image;
+    in property <[DualLinePoint]> sub-burn-points: [];
+    in property <[string]> sub-burn-y-ticks: [];
+    in property <string> sub-cum-subtitle: "";
+    in property <image> sub-cum-image;
+    in property <[DualLinePoint]> sub-cum-points: [];
+    in property <[string]> sub-cum-y-ticks: [];
+    in property <string> sub-trend-subtitle: "";
+    in property <image> sub-trend-image;
+    in property <[TrendPoint]> sub-trend-points: [];
+    in property <[string]> sub-trend-y-ticks: [];
+    in property <bool> sub-chart-show-usd: false;
     in property <[ModelShareRow]> sub-models: [];
 
     // Chats properties
@@ -171,6 +185,10 @@ export component DemoWindow inherits Window {
     callback toggle-chart-mode(bool);
     callback chart-resized(int, int);
     callback select-subscription(int);
+    callback select-sub-range(int);
+    callback toggle-sub-chart-mode(bool);
+    callback sub-quota-chart-resized(int, int);
+    callback sub-trend-chart-resized(int, int);
     callback select-chat(int);
     callback open-chat-from-overview(int);
     callback set-chat-sort(int);
@@ -404,10 +422,28 @@ export component DemoWindow inherits Window {
                 sub-cache-rate: root.sub-cache-rate;
                 sub-cache-note: root.sub-cache-note;
                 windows: root.sub-windows;
-                history-points: root.sub-history-points;
-                history-subtitle: root.sub-history-subtitle;
+                sub-range: root.sub-range;
+                quota-primary-label: root.sub-quota-primary-label;
+                quota-secondary-label: root.sub-quota-secondary-label;
+                burn-subtitle: root.sub-burn-subtitle;
+                burn-image: root.sub-burn-image;
+                burn-points: root.sub-burn-points;
+                burn-y-ticks: root.sub-burn-y-ticks;
+                cum-subtitle: root.sub-cum-subtitle;
+                cum-image: root.sub-cum-image;
+                cum-points: root.sub-cum-points;
+                cum-y-ticks: root.sub-cum-y-ticks;
+                trend-subtitle: root.sub-trend-subtitle;
+                trend-image: root.sub-trend-image;
+                trend-points: root.sub-trend-points;
+                trend-y-ticks: root.sub-trend-y-ticks;
+                chart-show-usd: root.sub-chart-show-usd;
                 models: root.sub-models;
                 select-subscription(idx) => { root.select-subscription(idx); }
+                select-sub-range(r) => { root.select-sub-range(r); }
+                toggle-sub-chart-mode(usd) => { root.toggle-sub-chart-mode(usd); }
+                quota-chart-resized(w, h) => { root.sub-quota-chart-resized(w, h); }
+                trend-chart-resized(w, h) => { root.sub-trend-chart-resized(w, h); }
             }
 
             if root.active-page == 2: ChatsView {

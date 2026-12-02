@@ -77,6 +77,46 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     let on_sub = apply_action.clone();
     window.on_select_subscription(move |idx| on_sub(view::Action::SelectSubscription(idx)));
+    let on_sub_range = apply_action.clone();
+    window.on_select_sub_range(move |idx| {
+        on_sub_range(view::Action::SelectSubRange(view::TimeRange::from_index(
+            idx,
+        )));
+    });
+    let on_sub_chart_mode = apply_action.clone();
+    window.on_toggle_sub_chart_mode(move |show_usd| {
+        on_sub_chart_mode(view::Action::ToggleSubChartMode(show_usd));
+    });
+    let sub_quota_resize_state = state.clone();
+    let sub_quota_resize_window = window.as_weak();
+    window.on_sub_quota_chart_resized(move |w, h| {
+        if w > 0
+            && h > 0
+            && let Some(window) = sub_quota_resize_window.upgrade()
+            && let Ok(mut state) = sub_quota_resize_state.lock()
+        {
+            let next = (w as u32, h as u32);
+            if state.sub_quota_chart_size != next {
+                state.apply(view::Action::ResizeSubQuotaChart(w, h), &window);
+                state.render(&window);
+            }
+        }
+    });
+    let sub_trend_resize_state = state.clone();
+    let sub_trend_resize_window = window.as_weak();
+    window.on_sub_trend_chart_resized(move |w, h| {
+        if w > 0
+            && h > 0
+            && let Some(window) = sub_trend_resize_window.upgrade()
+            && let Ok(mut state) = sub_trend_resize_state.lock()
+        {
+            let next = (w as u32, h as u32);
+            if state.sub_trend_chart_size != next {
+                state.apply(view::Action::ResizeSubTrendChart(w, h), &window);
+                state.render(&window);
+            }
+        }
+    });
     let on_chat = apply_action.clone();
     window.on_select_chat(move |idx| on_chat(view::Action::SelectChat(idx)));
     let on_open_chat = apply_action.clone();

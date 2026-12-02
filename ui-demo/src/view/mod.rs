@@ -89,6 +89,10 @@ pub enum Action {
     ToggleChartMode(bool),
     ResizeChart(i32, i32),
     SelectSubscription(i32),
+    SelectSubRange(TimeRange),
+    ToggleSubChartMode(bool),
+    ResizeSubQuotaChart(i32, i32),
+    ResizeSubTrendChart(i32, i32),
     SelectChat(i32),
     OpenChatFromOverview(i32),
     SetChatSort(ChatSort),
@@ -101,6 +105,10 @@ pub struct State {
     pub chart_show_usd: bool,
     pub chart_logical_size: (u32, u32),
     pub selected_subscription: usize,
+    pub sub_range: TimeRange,
+    pub sub_chart_show_usd: bool,
+    pub sub_quota_chart_size: (u32, u32),
+    pub sub_trend_chart_size: (u32, u32),
     pub chat_sort: ChatSort,
     pub selected_chat: Option<ChatId>,
     pub ordered_chats: Vec<ChatId>,
@@ -116,6 +124,10 @@ impl State {
             chart_show_usd: false,
             chart_logical_size: (560, 196),
             selected_subscription: 0,
+            sub_range: TimeRange::Day,
+            sub_chart_show_usd: false,
+            sub_quota_chart_size: (380, 184),
+            sub_trend_chart_size: (560, 196),
             chat_sort: ChatSort::Recent,
             selected_chat: None,
             ordered_chats: Vec::new(),
@@ -145,6 +157,27 @@ impl State {
             Action::SelectSubscription(index) => {
                 if index >= 0 {
                     self.selected_subscription = index as usize;
+                }
+            }
+            Action::SelectSubRange(range) => {
+                self.sub_range = match range {
+                    TimeRange::Day | TimeRange::Week | TimeRange::Month => range,
+                    TimeRange::All => TimeRange::Month,
+                };
+                window.set_sub_range(self.sub_range.to_index());
+            }
+            Action::ToggleSubChartMode(show_usd) => {
+                self.sub_chart_show_usd = show_usd;
+                window.set_sub_chart_show_usd(show_usd);
+            }
+            Action::ResizeSubQuotaChart(w, h) => {
+                if w > 0 && h > 0 {
+                    self.sub_quota_chart_size = (w as u32, h as u32);
+                }
+            }
+            Action::ResizeSubTrendChart(w, h) => {
+                if w > 0 && h > 0 {
+                    self.sub_trend_chart_size = (w as u32, h as u32);
                 }
             }
             Action::SelectChat(index) => {

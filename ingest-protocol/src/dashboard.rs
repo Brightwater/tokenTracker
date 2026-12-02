@@ -71,6 +71,8 @@ pub struct QuotaPoint {
     pub time_ms: i64,
     pub reset_ms: Option<i64>,
     pub used: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub burn: Option<f64>,
 }
 
 #[derive(Deserialize, Serialize)]
