@@ -124,7 +124,7 @@ impl State {
             chart_show_usd: false,
             chart_logical_size: (560, 196),
             selected_subscription: 0,
-            sub_range: TimeRange::Day,
+            sub_range: TimeRange::Week,
             sub_chart_show_usd: false,
             sub_quota_chart_size: (380, 184),
             sub_trend_chart_size: (560, 196),

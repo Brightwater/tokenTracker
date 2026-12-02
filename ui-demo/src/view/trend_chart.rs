@@ -288,12 +288,12 @@ fn format_token_tick(value: f64) -> String {
 /// Selects chart stroke, glow, gradient, and marker-ring colors matching `Theme.mode`.
 fn palette_for(theme_mode: i32, is_usd: bool) -> ChartPalette {
     let (r, g, b) = match (theme_mode, is_usd) {
-        (0, true) => (43, 110, 83),   // Light USD: #2b6e53
-        (0, false) => (59, 126, 161), // Light Tokens: #3b7ea1
-        (1, true) => (88, 184, 143),  // Dark USD: #58b88f
-        (1, false) => (90, 160, 196), // Dark Tokens: #5aa0c4
-        (_, true) => (94, 196, 152),  // OLED USD: #5ec498
-        (_, false) => (98, 173, 212), // OLED Tokens: #62add4
+        (0, true) => (43, 110, 83),    // Light USD: #2b6e53
+        (0, false) => (58, 122, 106),  // Light Tokens: #3a7a6a
+        (1, true) => (88, 184, 143),   // Dark USD: #58b88f
+        (1, false) => (104, 184, 157), // Dark Tokens: #68b89d
+        (_, true) => (94, 196, 152),   // OLED USD: #5ec498
+        (_, false) => (112, 196, 168), // OLED Tokens: #70c4a8
     };
     let (br, bg, bb) = match theme_mode {
         0 => (255, 255, 255),

@@ -272,6 +272,11 @@ export component UsageTrendChart inherits Card {
     property <int> plot-w-px: max(120, floor(plot-area.width / 1px));
     property <int> plot-h-px: max(80, floor(plot-area.height / 1px));
 
+    init => {
+        if root.plot-w-px > 120 {
+            root.chart-resized(root.plot-w-px, root.plot-h-px);
+        }
+    }
     changed plot-w-px => {
         root.chart-resized(root.plot-w-px, root.plot-h-px);
     }
@@ -298,6 +303,7 @@ export component UsageTrendChart inherits Card {
                     font-size: Theme.font-md;
                     font-weight: 600;
                     color: Theme.text-primary;
+                    overflow: elide;
                 }
                 Text {
                     text: hovered-index >= 0 && hovered-index < points.length
@@ -639,6 +645,11 @@ export component DualQuotaChart inherits Card {
     property <int> plot-w-px: max(120, floor(plot-area.width / 1px));
     property <int> plot-h-px: max(80, floor(plot-area.height / 1px));
 
+    init => {
+        if root.plot-w-px > 120 {
+            root.chart-resized(root.plot-w-px, root.plot-h-px);
+        }
+    }
     changed plot-w-px => {
         root.chart-resized(root.plot-w-px, root.plot-h-px);
     }
@@ -665,6 +676,7 @@ export component DualQuotaChart inherits Card {
                     font-size: Theme.font-md;
                     font-weight: 600;
                     color: Theme.text-primary;
+                    overflow: elide;
                 }
                 Text {
                     text: hovered-index >= 0 && hovered-index < points.length

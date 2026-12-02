@@ -50,7 +50,7 @@ export component SubscriptionsView inherits ScrollView {
     in property <string> sub-cache-note: "Across matching models";
 
     in property <[SubscriptionWindowCard]> windows: [];
-    in property <int> sub-range: 0; // 0=24h, 1=7d, 2=30d
+    in property <int> sub-range: 1; // 0=24h, 1=7d, 2=30d
 
     in property <string> burn-subtitle: "";
     in property <string> quota-primary-label: "";
@@ -239,7 +239,7 @@ export component SubscriptionsView inherits ScrollView {
 
             DualQuotaChart {
                 horizontal-stretch: 1;
-                title: "Point-in-Time Quota Burn";
+                title: "Quota Burn";
                 subtitle: root.burn-subtitle;
                 primary-label: root.quota-primary-label;
                 secondary-label: root.quota-secondary-label;
@@ -251,7 +251,7 @@ export component SubscriptionsView inherits ScrollView {
 
             DualQuotaChart {
                 horizontal-stretch: 1;
-                title: "Cumulative Quota Usage";
+                title: "Quota % History";
                 subtitle: root.cum-subtitle;
                 primary-label: root.quota-primary-label;
                 secondary-label: root.quota-secondary-label;
@@ -268,7 +268,7 @@ export component SubscriptionsView inherits ScrollView {
 
             UsageTrendChart {
                 horizontal-stretch: 2;
-                title: "Subscription Usage Trend";
+                title: "Subscription Token Usage";
                 subtitle: root.trend-subtitle;
                 chart-image: root.trend-image;
                 points: root.trend-points;
