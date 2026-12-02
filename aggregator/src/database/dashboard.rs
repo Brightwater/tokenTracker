@@ -47,9 +47,10 @@ pub struct CollectorStatusRow {
     pub chats: i64,
 }
 
-/// One aggregated daily model row with optional provider hint for centralized API pricing.
+/// One aggregated daily model row with client and optional provider hint for pricing and subscription scoping.
 pub struct DailyModelRow {
     pub date: String,
+    pub client: String,
     pub model: String,
     pub provider: Option<String>,
     pub tokens: Tokens,
@@ -167,6 +168,7 @@ async fn query_snapshot(
     let days = sqlx::query(dashboard_sql!("daily-model-usage.sql"))
         .map(|row: SqliteRow| DailyModelRow {
             date: row.get("usage_date"),
+            client: row.get("client"),
             model: row.get("model"),
             provider: row.get("model_provider"),
             tokens: token_counts(&row),

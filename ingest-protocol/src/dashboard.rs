@@ -48,7 +48,11 @@ pub struct ChatModel {
 #[derive(Deserialize, Serialize)]
 pub struct DailyModel {
     pub date: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client: Option<String>,
     pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
     pub tokens: Tokens,
     #[serde(default)]
     pub usd: Option<f64>,

@@ -96,6 +96,8 @@ pub enum Action {
     SelectChat(i32),
     OpenChatFromOverview(i32),
     SetChatSort(ChatSort),
+    SelectChatRange(TimeRange),
+    ResizeChatChart(i32, i32),
 }
 
 /// UI-thread state holding the latest dashboard snapshot and active selections.
@@ -110,6 +112,8 @@ pub struct State {
     pub sub_quota_chart_size: (u32, u32),
     pub sub_trend_chart_size: (u32, u32),
     pub chat_sort: ChatSort,
+    pub chat_range: TimeRange,
+    pub chat_chart_size: (u32, u32),
     pub selected_chat: Option<ChatId>,
     pub ordered_chats: Vec<ChatId>,
     pub recent_chats: Vec<ChatId>,
@@ -129,6 +133,8 @@ impl State {
             sub_quota_chart_size: (380, 184),
             sub_trend_chart_size: (560, 196),
             chat_sort: ChatSort::Recent,
+            chat_range: TimeRange::Week,
+            chat_chart_size: (820, 152),
             selected_chat: None,
             ordered_chats: Vec::new(),
             recent_chats: Vec::new(),
@@ -200,6 +206,18 @@ impl State {
             Action::SetChatSort(sort) => {
                 self.chat_sort = sort;
                 window.set_chat_sort_mode(sort.to_index());
+            }
+            Action::SelectChatRange(range) => {
+                self.chat_range = match range {
+                    TimeRange::Day | TimeRange::Week | TimeRange::Month => range,
+                    TimeRange::All => TimeRange::Month,
+                };
+                window.set_chat_chart_range(self.chat_range.to_index());
+            }
+            Action::ResizeChatChart(w, h) => {
+                if w > 0 && h > 0 {
+                    self.chat_chart_size = (w as u32, h as u32);
+                }
             }
         }
     }

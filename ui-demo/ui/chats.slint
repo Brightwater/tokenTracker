@@ -2,7 +2,10 @@ import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import {
     Card,
+    ChatBurnBucket,
+    ChatLegendItem,
     MetricCard,
+    MultiChatBurnChart,
     PillButton,
     ProgressBar,
 } from "components.slint";
@@ -16,6 +19,10 @@ export struct ChatListRow {
     tokens: string,
     usd: string,
     share: float,
+    has-color: bool,
+    series-color: color,
+    is-live: bool,
+    activity: string,
 }
 
 export struct ChatModelDetail {
@@ -32,8 +39,19 @@ export component ChatsView inherits VerticalLayout {
     in property <int> selected-index: 0;
     in property <int> sort-mode: 0; // 0 = Recent, 1 = Tokens, 2 = Value
 
+    in property <int> chart-range: 1; // 0 = 24h, 1 = 7d, 2 = 30d
+    in property <string> chart-subtitle: "";
+    in property <[ChatLegendItem]> chart-legend: [];
+    in property <image> chart-image;
+    in property <[ChatBurnBucket]> chart-points: [];
+    in property <[string]> chart-y-ticks: [];
+
     in property <string> detail-title: "Select a chat";
     in property <string> detail-subtitle: "";
+    in property <bool> detail-has-color: false;
+    in property <color> detail-series-color: transparent;
+    in property <bool> detail-is-live: false;
+    in property <string> detail-activity: "";
     in property <string> detail-tokens: "0";
     in property <string> detail-tokens-note: "";
     in property <string> detail-usd: "—";
@@ -44,9 +62,25 @@ export component ChatsView inherits VerticalLayout {
 
     callback select-chat(int);
     callback set-sort(int);
+    callback select-chart-range(int);
+    callback chart-resized(int, int);
 
     padding: Theme.space-lg;
     spacing: Theme.space-md;
+
+    // Top: Per-chat colored token burn chart
+    MultiChatBurnChart {
+        title: "Chat Token Burn";
+        subtitle: root.chart-subtitle;
+        range-index: root.chart-range;
+        legend: root.chart-legend;
+        chart-image: root.chart-image;
+        points: root.chart-points;
+        y-ticks: root.chart-y-ticks;
+        select-range(r) => { root.select-chart-range(r); }
+        select-chat(idx) => { root.select-chat(idx); }
+        chart-resized(w, h) => { root.chart-resized(w, h); }
+    }
 
     // Sort controls bar
     HorizontalLayout {
@@ -123,6 +157,13 @@ export component ChatsView inherits VerticalLayout {
 
                             HorizontalLayout {
                                 spacing: Theme.space-sm;
+                                if row.has-color: Rectangle {
+                                    width: 8px * Theme.scale;
+                                    height: 8px * Theme.scale;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 4px * Theme.scale;
+                                    background: row.series-color;
+                                }
                                 Text {
                                     text: row.title;
                                     font-size: Theme.font-sm;
@@ -130,6 +171,30 @@ export component ChatsView inherits VerticalLayout {
                                     color: Theme.text-primary;
                                     horizontal-stretch: 1;
                                     overflow: elide;
+                                }
+                                if row.is-live: Rectangle {
+                                    height: 18px * Theme.scale;
+                                    border-radius: 9px * Theme.scale;
+                                    background: Theme.accent-soft;
+                                    HorizontalLayout {
+                                        padding-left: 6px * Theme.scale;
+                                        padding-right: 7px * Theme.scale;
+                                        spacing: 4px * Theme.scale;
+                                        Rectangle {
+                                            width: 6px * Theme.scale;
+                                            height: 6px * Theme.scale;
+                                            border-radius: 3px * Theme.scale;
+                                            y: (parent.height - self.height) / 2;
+                                            background: Theme.accent;
+                                        }
+                                        Text {
+                                            text: row.activity != "" ? row.activity : "LIVE";
+                                            font-size: Theme.font-xs;
+                                            font-weight: 600;
+                                            color: Theme.accent-strong;
+                                            vertical-alignment: center;
+                                        }
+                                    }
                                 }
                                 Text {
                                     text: row.last-active;
@@ -183,13 +248,48 @@ export component ChatsView inherits VerticalLayout {
                     alignment: start;
 
                     VerticalLayout {
-                        spacing: 2px * Theme.scale;
-                        Text {
-                            text: root.detail-title;
-                            font-size: Theme.font-lg;
-                            font-weight: 700;
-                            color: Theme.text-primary;
-                            overflow: elide;
+                        spacing: 4px * Theme.scale;
+                        HorizontalLayout {
+                            spacing: Theme.space-sm;
+                            if root.detail-has-color: Rectangle {
+                                width: 10px * Theme.scale;
+                                height: 10px * Theme.scale;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 5px * Theme.scale;
+                                background: root.detail-series-color;
+                            }
+                            Text {
+                                text: root.detail-title;
+                                font-size: Theme.font-lg;
+                                font-weight: 700;
+                                color: Theme.text-primary;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            if root.detail-is-live: Rectangle {
+                                height: 20px * Theme.scale;
+                                border-radius: 10px * Theme.scale;
+                                background: Theme.accent-soft;
+                                HorizontalLayout {
+                                    padding-left: 7px * Theme.scale;
+                                    padding-right: 8px * Theme.scale;
+                                    spacing: 5px * Theme.scale;
+                                    Rectangle {
+                                        width: 6px * Theme.scale;
+                                        height: 6px * Theme.scale;
+                                        border-radius: 3px * Theme.scale;
+                                        y: (parent.height - self.height) / 2;
+                                        background: Theme.accent;
+                                    }
+                                    Text {
+                                        text: root.detail-activity != "" ? root.detail-activity : "LIVE";
+                                        font-size: Theme.font-xs;
+                                        font-weight: 600;
+                                        color: Theme.accent-strong;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
                         }
                         Text {
                             text: root.detail-subtitle;

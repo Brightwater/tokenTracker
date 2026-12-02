@@ -188,6 +188,111 @@ pub fn render_dual_line_image(
     downsample_to_image(&pixmap, target_w, target_h)
 }
 
+/// One colored series in a multi-chat line chart.
+pub struct MultiLineSeries {
+    pub coords: Vec<(f32, f32)>,
+    pub rgb: (u8, u8, u8),
+    pub highlighted: bool,
+}
+
+/// Returns a theme-matched RGB color for a chat series slot (no blue, cohesive warm sage/earth palette).
+pub fn chat_series_rgb(theme_mode: i32, slot: usize) -> (u8, u8, u8) {
+    const LIGHT: [(u8, u8, u8); 6] = [
+        (58, 122, 106), // sage-mint
+        (194, 120, 3),  // warm amber
+        (194, 89, 63),  // terracotta
+        (107, 127, 54), // olive-moss
+        (142, 74, 103), // muted plum
+        (156, 107, 48), // warm ochre
+    ];
+    const DARK: [(u8, u8, u8); 6] = [
+        (104, 184, 157), // sage-mint
+        (245, 158, 11),  // warm amber
+        (224, 122, 95),  // terracotta
+        (163, 184, 108), // olive-moss
+        (201, 123, 155), // muted rose
+        (212, 163, 89),  // warm sand
+    ];
+    let table = if theme_mode == 0 { &LIGHT } else { &DARK };
+    table[slot % table.len()]
+}
+
+/// Rasterizes multiple colored chat burn curves onto one 2x supersampled image, drawing any highlighted chat on top.
+pub fn render_multi_line_image(
+    series: &[MultiLineSeries],
+    theme_mode: i32,
+    phys_w: u32,
+    phys_h: u32,
+    dpr: f32,
+) -> Image {
+    let target_w = phys_w.clamp(120, 2400);
+    let target_h = phys_h.clamp(80, 1000);
+    let ss_w = target_w * SSAA;
+    let ss_h = target_h * SSAA;
+
+    let Some(mut pixmap) = Pixmap::new(ss_w, ss_h) else {
+        return Image::default();
+    };
+    let w = ss_w as f32;
+    let h = ss_h as f32;
+    let top_y = PLOT_TOP * h;
+    let baseline_y = PLOT_BOTTOM * h;
+    let px = dpr.clamp(1.0, 3.0) * SSAA as f32;
+    let any_highlighted = series.iter().any(|s| s.highlighted);
+
+    for item in series.iter().filter(|s| !s.highlighted) {
+        if item.coords.is_empty() {
+            continue;
+        }
+        let alpha = if any_highlighted { 145 } else { 235 };
+        let palette = palette_from_rgb(theme_mode, item.rgb, alpha);
+        let pts: Vec<(f32, f32)> = item
+            .coords
+            .iter()
+            .map(|&(nx, ny)| (nx * w, ny * h))
+            .collect();
+        draw_series(&mut pixmap, &pts, &palette, top_y, baseline_y, px, false);
+    }
+
+    for item in series.iter().filter(|s| s.highlighted) {
+        if item.coords.is_empty() {
+            continue;
+        }
+        let palette = palette_from_rgb(theme_mode, item.rgb, 255);
+        let pts: Vec<(f32, f32)> = item
+            .coords
+            .iter()
+            .map(|&(nx, ny)| (nx * w, ny * h))
+            .collect();
+        draw_series(&mut pixmap, &pts, &palette, top_y, baseline_y, px, true);
+    }
+
+    downsample_to_image(&pixmap, target_w, target_h)
+}
+
+/// Builds a `ChartPalette` from an arbitrary RGB color and line alpha matching `Theme.mode`.
+fn palette_from_rgb(theme_mode: i32, (r, g, b): (u8, u8, u8), line_alpha: u8) -> ChartPalette {
+    let (br, bg, bb) = match theme_mode {
+        0 => (255, 255, 255),
+        1 => (32, 44, 39),
+        _ => (0, 0, 0),
+    };
+    let glow_alpha = if line_alpha < 200 {
+        16
+    } else if theme_mode == 0 {
+        32
+    } else {
+        44
+    };
+    ChartPalette {
+        line: Color::from_rgba8(r, g, b, line_alpha),
+        glow: Color::from_rgba8(r, g, b, glow_alpha),
+        fill_top: Color::from_rgba8(r, g, b, if theme_mode == 0 { 52 } else { 68 }),
+        fill_bottom: Color::from_rgba8(r, g, b, 0),
+        ring_bg: Color::from_rgba8(br, bg, bb, 255),
+    }
+}
+
 /// Renders one spline curve, optional gradient fill, outer halo, and markers onto the pixmap.
 fn draw_series(
     pixmap: &mut Pixmap,

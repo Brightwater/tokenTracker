@@ -136,7 +136,9 @@ fn build_dashboard(
             let usd = catalog.calculate_cost(&day.model, day.provider.as_deref(), day.tokens);
             DailyModel {
                 date: day.date,
+                client: (!day.client.is_empty()).then_some(day.client),
                 model: day.model,
+                provider: day.provider,
                 tokens: day.tokens,
                 usd,
             }

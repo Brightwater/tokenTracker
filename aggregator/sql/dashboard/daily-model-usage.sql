@@ -1,5 +1,6 @@
 SELECT
     usage_date,
+    client,
     model,
     max(NULLIF(model_provider, '')) AS model_provider,
     sum(input_tokens) AS input_tokens,
@@ -9,4 +10,4 @@ SELECT
     sum(reasoning_tokens) AS reasoning_tokens
 FROM daily_model_usage
 WHERE usage_date >= date('now', '-366 days')
-GROUP BY usage_date, model
+GROUP BY usage_date, client, model

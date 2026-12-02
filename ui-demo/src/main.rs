@@ -127,6 +127,16 @@ fn main() -> Result<(), slint::PlatformError> {
     window.on_set_chat_sort(move |idx| {
         on_sort(view::Action::SetChatSort(view::ChatSort::from_index(idx)));
     });
+    let on_chat_range = apply_action.clone();
+    window.on_select_chat_range(move |idx| {
+        on_chat_range(view::Action::SelectChatRange(view::TimeRange::from_index(
+            idx,
+        )));
+    });
+    let on_chat_resize = apply_action;
+    window.on_chat_chart_resized(move |w, h| {
+        on_chat_resize(view::Action::ResizeChatChart(w, h));
+    });
 
     wire_preferences(&window, &prefs, &state);
 

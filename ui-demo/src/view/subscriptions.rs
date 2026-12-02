@@ -12,7 +12,7 @@ use slint::{ComponentHandle, Global, SharedString};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use token_tracker_protocol::{
     Tokens,
-    dashboard::{ChatId, QuotaPoint},
+    dashboard::{ChatId, DailyModel, QuotaPoint},
 };
 
 /// Canonical identity of one selectable subscription (provider + account/model-group).
@@ -521,31 +521,55 @@ impl State {
                 for i in 0..days_count {
                     daily.insert(start_day + Duration::days(i), BucketTotals::default());
                 }
-                for act in &self.data.activity {
-                    let Some(dt) = Utc.timestamp_millis_opt(act.hour_ms).single() else {
+
+                // Track whether today already has completed daily rows for this subscription.
+                let mut has_today_day_row = false;
+                for row in &self.data.days {
+                    let Ok(date) = NaiveDate::parse_from_str(&row.date, "%Y-%m-%d") else {
                         continue;
                     };
-                    let date = dt.with_timezone(&Local).date_naive();
                     if date < start_day {
                         continue;
                     }
-                    let model_provider = chat_providers.get(&act.chat).copied().flatten();
-                    if !chat_matches_subscription(
-                        &act.chat.client,
-                        &act.model,
-                        model_provider,
-                        &active.provider,
-                        &active.account,
-                    ) {
+                    if !self.daily_model_matches_subscription(row, active) {
                         continue;
                     }
-                    let est_usd = rates
-                        .get(&act.model)
-                        .map(|rate| *rate * act.tokens.total() as f64);
+                    if date == today {
+                        has_today_day_row = true;
+                    }
                     if let Some(bucket) = daily.get_mut(&date) {
-                        bucket.add(act.tokens, est_usd);
+                        bucket.add(row.tokens, row.usd);
                     }
                 }
+
+                // Overlay live today activity when today is not yet in completed daily rows.
+                if !has_today_day_row {
+                    for act in &self.data.activity {
+                        let Some(dt) = Utc.timestamp_millis_opt(act.hour_ms).single() else {
+                            continue;
+                        };
+                        if dt.with_timezone(&Local).date_naive() != today {
+                            continue;
+                        }
+                        let model_provider = chat_providers.get(&act.chat).copied().flatten();
+                        if !chat_matches_subscription(
+                            &act.chat.client,
+                            &act.model,
+                            model_provider,
+                            &active.provider,
+                            &active.account,
+                        ) {
+                            continue;
+                        }
+                        let est_usd = rates
+                            .get(&act.model)
+                            .map(|rate| *rate * act.tokens.total() as f64);
+                        if let Some(bucket) = daily.get_mut(&today) {
+                            bucket.add(act.tokens, est_usd);
+                        }
+                    }
+                }
+
                 let stride = if days_count <= 7 { 1 } else { 5 };
                 daily
                     .into_iter()
@@ -596,6 +620,62 @@ impl State {
         window.set_sub_trend_image(image);
         window.set_sub_trend_points(list(points));
         window.set_sub_trend_y_ticks(list(y_ticks));
+    }
+
+    /// Matches a historical daily model row to the selected subscription, falling back to chat/model hints for older aggregators.
+    fn daily_model_matches_subscription(&self, row: &DailyModel, active: &SubscriptionKey) -> bool {
+        if let Some(client) = row.client.as_deref() {
+            return chat_matches_subscription(
+                client,
+                &row.model,
+                row.provider.as_deref(),
+                &active.provider,
+                &active.account,
+            );
+        }
+
+        // Fallback when talking to an aggregator that does not yet emit `DailyModel.client`.
+        let mut saw_model_in_chats = false;
+        for chat in &self.data.chats {
+            if chat.model == row.model {
+                saw_model_in_chats = true;
+                if chat_matches_subscription(
+                    &chat.chat.client,
+                    &chat.model,
+                    chat.provider.as_deref(),
+                    &active.provider,
+                    &active.account,
+                ) {
+                    return true;
+                }
+            }
+        }
+        if saw_model_in_chats {
+            return false;
+        }
+
+        let model_l = row.model.to_lowercase();
+        let prov_l = active.provider.to_lowercase();
+        let acct_l = active.account.to_lowercase();
+        if prov_l.contains("codex") || prov_l.contains("openai") {
+            return model_l.contains("codex")
+                || model_l.starts_with("gpt-")
+                || model_l.starts_with("o1")
+                || model_l.starts_with("o3")
+                || model_l.starts_with("o4");
+        }
+        if prov_l.contains("antigravity") {
+            if acct_l.contains("gemini") {
+                return model_l.contains("gemini");
+            }
+            if acct_l.contains("claude") || acct_l.contains("gpt") {
+                return model_l.contains("claude") || model_l.contains("gpt");
+            }
+        }
+        if prov_l.contains("anthropic") || prov_l.contains("claude") {
+            return model_l.contains("claude");
+        }
+        false
     }
 }
 
@@ -734,7 +814,8 @@ fn chat_matches_subscription(
 
     if prov_l.contains("codex") || prov_l.contains("openai") {
         return client_l.contains("codex")
-            || model_provider.is_some_and(|p| p.eq_ignore_ascii_case("openai"));
+            || (!client_l.contains("antigravity")
+                && model_provider.is_some_and(|p| p.eq_ignore_ascii_case("openai")));
     }
 
     if prov_l.contains("anthropic") || prov_l.contains("claude") {
