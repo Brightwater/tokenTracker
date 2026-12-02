@@ -256,10 +256,13 @@ impl State {
         let current_bucket = now.timestamp_millis().div_euclid(bucket_ms) * bucket_ms;
         let first_bucket = current_bucket - (bucket_count as i64 - 1) * bucket_ms;
 
-        // Accumulate per-chat token burn into time buckets within the selected window.
+        // Accumulate per-chat token burn into time buckets from live hourly activity.
         let mut per_chat: HashMap<&ChatId, HashMap<i64, i64>> = HashMap::new();
         let mut chat_totals: HashMap<&ChatId, i64> = HashMap::new();
+        let mut has_activity_history: std::collections::HashSet<&ChatId> =
+            std::collections::HashSet::new();
         for act in &self.data.activity {
+            has_activity_history.insert(&act.chat);
             if act.hour_ms < cutoff_ms {
                 continue;
             }
@@ -279,6 +282,28 @@ impl State {
             *chat_totals.entry(&act.chat).or_insert(0) += total;
         }
 
+        // Fall back to snapshot totals at `last_active_ms` for pre-backfill chats (e.g. older/expired Codex chats)
+        // that have no post-startup hourly delta rows in `Dashboard.activity`.
+        for summary in summaries {
+            if has_activity_history.contains(summary.id) {
+                continue;
+            }
+            let total = summary.tokens.total();
+            if total <= 0 || summary.last_active_ms < cutoff_ms {
+                continue;
+            }
+            let b_ms = summary.last_active_ms.div_euclid(bucket_ms) * bucket_ms;
+            if b_ms < first_bucket || b_ms > current_bucket {
+                continue;
+            }
+            *per_chat
+                .entry(summary.id)
+                .or_default()
+                .entry(b_ms)
+                .or_insert(0) += total;
+            *chat_totals.entry(summary.id).or_insert(0) += total;
+        }
+
         if chat_totals.is_empty() {
             window.set_chat_chart_subtitle(
                 format!("{} · no recorded token burn", self.chat_range.label()).into(),
@@ -290,9 +315,28 @@ impl State {
             return HashMap::new();
         }
 
-        // Rank chats by total burn in the window and keep the top N distinct lines.
+        // Select the top MAX_PLOTTED_CHATS across the active 24h/7d/30d window by token burn
+        // (or by API value when explicitly sorted by Highest Value).
+        // Never restrict the chart to Most Recent, or 7d/30d would only plot today's chats.
+        let summary_by_id: HashMap<&ChatId, &ChatSummary<'_>> =
+            summaries.iter().map(|s| (s.id, s)).collect();
         let mut ranked: Vec<(&ChatId, i64)> = chat_totals.into_iter().collect();
-        ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        match self.chat_sort {
+            ChatSort::Value => {
+                ranked.sort_by(|a, b| {
+                    let a_usd = summary_by_id.get(a.0).and_then(|s| s.usd).unwrap_or(-1.0);
+                    let b_usd = summary_by_id.get(b.0).and_then(|s| s.usd).unwrap_or(-1.0);
+                    b_usd
+                        .partial_cmp(&a_usd)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                        .then_with(|| b.1.cmp(&a.1))
+                        .then_with(|| a.0.cmp(b.0))
+                });
+            }
+            ChatSort::Recent | ChatSort::Tokens => {
+                ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+            }
+        }
         ranked.truncate(MAX_PLOTTED_CHATS);
 
         let theme_mode = Theme::get(window).get_mode();
@@ -330,7 +374,7 @@ impl State {
             let is_selected = selected_id.is_some_and(|sel| sel == *id);
             let chat_index = index_by_id.get(id).map(|&i| i as i32).unwrap_or(-1);
             legend.push(ChatLegendItem {
-                label: format!("{} ({})", chat_name(id), compact(*total_tokens)).into(),
+                label: short_chat_legend_label(id, *total_tokens).into(),
                 series_color: slint_color,
                 chat_index,
                 selected: is_selected,
@@ -411,6 +455,21 @@ impl State {
         window.set_chat_chart_y_ticks(list(y_ticks));
 
         assigned_colors
+    }
+}
+
+/// Formats a compact legend label (`client · short-id (tokens)`) so all 6 pills stay readable.
+fn short_chat_legend_label(id: &ChatId, tokens: i64) -> String {
+    let raw = id.session.as_deref().unwrap_or("");
+    let trimmed = raw
+        .strip_prefix("rollout-")
+        .and_then(|rest| rest.get(20..))
+        .unwrap_or(raw);
+    let short_id: String = trimmed.chars().take(8).collect();
+    if short_id.is_empty() {
+        format!("{} ({})", id.client, compact(tokens))
+    } else {
+        format!("{} · {} ({})", id.client, short_id, compact(tokens))
     }
 }
 
