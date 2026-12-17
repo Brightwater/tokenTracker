@@ -514,3 +514,87 @@ async fn in_memory_live_activity_merges_and_busts_etag() {
         .unwrap();
     assert_eq!(row_count, 1);
 }
+
+/// Verifies that chats ingested after an offline gap bucket into their `source_at_ms` hour and do not pollute today's activity or quota attribution.
+#[tokio::test]
+async fn offline_catchup_uses_source_mtime_instead_of_today() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = database::connect(&dir.path().join("offline-catchup.sqlite3"))
+        .await
+        .unwrap();
+
+    sqlx::raw_sql(
+        "INSERT INTO collectors (collector_id, last_committed_sequence) VALUES ('desktop', 5);
+         INSERT INTO accounts (account_id, provider, provider_account_id) VALUES (1, 'Codex', 'acct-1');
+         INSERT INTO quota_readings (
+             collector_id, sequence_number, observed_at_ms, source_at_ms, provider,
+             account_id, window_name, window_minutes, resets_at_ms, used_percent
+         ) VALUES
+             ('desktop', 1, (unixepoch() - 120) * 1000, (unixepoch() - 120) * 1000, 'Codex', 1, '5h', 300, (unixepoch() + 3600) * 1000, 10.0),
+             ('desktop', 5, unixepoch() * 1000, unixepoch() * 1000, 'Codex', 1, '5h', 300, (unixepoch() + 3600) * 1000, 14.0);
+         INSERT INTO chat_usage_readings (
+             collector_id, sequence_number, observed_at_ms, source_at_ms, client, session_id, model,
+             model_provider, input_tokens, output_tokens, cache_read_tokens,
+             cache_write_tokens, reasoning_tokens, message_count, estimated_cost_usd
+         ) VALUES
+             -- Initial collector baseline 20 days ago.
+             ('desktop', 2, (unixepoch() - 20 * 86400) * 1000, (unixepoch() - 20 * 86400) * 1000, 'codex', 'baseline', 'gpt-6-astra', 'openai', 100, 0, 0, 0, 0, 1, 1.0),
+             -- Chat created 10 days ago while collector was offline, discovered today.
+             ('desktop', 3, (unixepoch() - 30) * 1000, (unixepoch() - 10 * 86400) * 1000, 'codex', 'offline-chat', 'gpt-6-astra', 'openai', 500000, 0, 0, 0, 0, 5, 50.0),
+             -- Chat actually used today inside the active quota interval.
+             ('desktop', 4, (unixepoch() - 30) * 1000, (unixepoch() - 60) * 1000, 'codex', 'today-chat', 'gpt-6-astra', 'openai', 10000, 0, 0, 0, 0, 1, 2.0);",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let response = dashboard::get(State(AppState::new(db)), HeaderMap::new())
+        .await
+        .unwrap();
+    let bytes = to_bytes(response.into_body(), 100_000).await.unwrap();
+    let data: Dashboard = serde_json::from_slice(&bytes).unwrap();
+
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let one_day_ago_ms = now_ms - 86_400_000;
+
+    let offline_act = data
+        .activity
+        .iter()
+        .find(|a| a.chat.session.as_deref() == Some("offline-chat"))
+        .expect("offline-chat activity row");
+    assert!(
+        offline_act.hour_ms < one_day_ago_ms,
+        "offline-chat should bucket at its source_at_ms (~10 days ago), got {}",
+        offline_act.hour_ms
+    );
+
+    let today_act = data
+        .activity
+        .iter()
+        .find(|a| a.chat.session.as_deref() == Some("today-chat"))
+        .expect("today-chat activity row");
+    assert!(
+        today_act.hour_ms >= one_day_ago_ms,
+        "today-chat should bucket within the last 24h, got {}",
+        today_act.hour_ms
+    );
+
+    // Only today-chat should receive today's +4.0 pp quota increase.
+    let today_points: f64 = data
+        .estimates
+        .iter()
+        .filter(|e| e.chat.as_ref().and_then(|c| c.session.as_deref()) == Some("today-chat"))
+        .map(|e| e.points)
+        .sum();
+    let offline_points: f64 = data
+        .estimates
+        .iter()
+        .filter(|e| e.chat.as_ref().and_then(|c| c.session.as_deref()) == Some("offline-chat"))
+        .map(|e| e.points)
+        .sum();
+    assert!((today_points - 4.0).abs() < 1e-9);
+    assert!(offline_points.abs() < 1e-9);
+}

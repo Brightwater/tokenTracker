@@ -12,6 +12,7 @@ raw_series AS (
         r.model_provider,
         r.account_id,
         r.observed_at_ms,
+        coalesce(NULLIF(r.source_at_ms, 0), r.observed_at_ms) AS activity_at_ms,
         b.first_observed_at_ms,
         r.input_tokens,
         r.output_tokens,
@@ -42,7 +43,7 @@ series AS (
         model,
         model_provider,
         account_id,
-        observed_at_ms,
+        activity_at_ms,
         total_tokens,
         CASE
             WHEN lag_total IS NOT NULL THEN lag_total
@@ -81,7 +82,22 @@ series AS (
         END AS cost_delta
     FROM raw_series
 )
-SELECT *
+SELECT
+    collector_id,
+    client,
+    session_id,
+    model,
+    model_provider,
+    account_id,
+    activity_at_ms AS observed_at_ms,
+    total_tokens,
+    prior_tokens,
+    input_delta,
+    output_delta,
+    cache_read_delta,
+    cache_write_delta,
+    reasoning_delta,
+    cost_delta
 FROM series
-WHERE observed_at_ms >= unixepoch('now', '-37 days') * 1000
+WHERE activity_at_ms >= unixepoch('now', '-37 days') * 1000
   AND (prior_tokens IS NULL OR total_tokens != prior_tokens);
