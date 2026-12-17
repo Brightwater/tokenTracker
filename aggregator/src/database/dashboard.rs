@@ -1,7 +1,7 @@
 use sqlx::{Row, SqliteConnection, SqlitePool, sqlite::SqliteRow};
 use token_tracker_protocol::{
     Tokens,
-    dashboard::{ChatActivity, ChatId, ChatModel, ModelPrice},
+    dashboard::{ChatId, ChatModel, ModelPrice},
 };
 
 use super::pricing as db_pricing;
@@ -32,7 +32,7 @@ pub struct SnapshotData {
     pub collector_statuses: Vec<CollectorStatusRow>,
     pub chats: Vec<ChatModel>,
     pub days: Vec<DailyModelRow>,
-    pub activity: Vec<ChatActivity>,
+    pub activity: Vec<ChatActivityRow>,
     pub quota: Vec<QuotaSample>,
     pub quota_history: Vec<QuotaHistoryRow>,
     pub collector_accounts: Vec<CollectorAccountRow>,
@@ -53,6 +53,15 @@ pub struct DailyModelRow {
     pub client: String,
     pub model: String,
     pub provider: Option<String>,
+    pub tokens: Tokens,
+}
+
+/// One hourly chat activity bucket with optional provider hint for centralized API pricing.
+pub struct ChatActivityRow {
+    pub chat: ChatId,
+    pub model: String,
+    pub provider: Option<String>,
+    pub hour_ms: i64,
     pub tokens: Tokens,
 }
 
@@ -177,9 +186,10 @@ async fn query_snapshot(
         .await?;
 
     let activity = sqlx::query(dashboard_sql!("chat-activity.sql"))
-        .map(|row: SqliteRow| ChatActivity {
+        .map(|row: SqliteRow| ChatActivityRow {
             chat: chat_id(&row),
             model: row.get("model"),
+            provider: row.get("model_provider"),
             hour_ms: row.get("hour_ms"),
             tokens: token_counts(&row),
         })
