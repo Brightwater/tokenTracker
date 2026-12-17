@@ -14,6 +14,7 @@ const RECENT_SUB_WINDOW_HOURS: i64 = 24;
 /// One chat aggregated across all models for recency sorting and Current Activity display.
 pub(super) struct GroupedChat<'a> {
     pub(super) id: &'a ChatId,
+    pub(super) title: Option<&'a str>,
     pub(super) last_active_at_ms: i64,
     pub(super) tokens: Tokens,
     pub(super) usd: Option<f64>,
@@ -274,6 +275,7 @@ impl State {
             has_usd: bool,
             models: Vec<&'a str>,
             latest_activity: Option<(i64, &'a str)>,
+            latest_title: Option<(i64, &'a str)>,
         }
 
         let mut grouped: HashMap<&ChatId, ChatAccumulator<'_>> = HashMap::new();
@@ -285,6 +287,7 @@ impl State {
                 has_usd: false,
                 models: Vec::new(),
                 latest_activity: None,
+                latest_title: None,
             });
             entry.last_active_at_ms = entry.last_active_at_ms.max(row.last_active_at_ms);
             entry.tokens = add_tokens(entry.tokens, row.tokens);
@@ -302,12 +305,20 @@ impl State {
             {
                 entry.latest_activity = Some((row.last_active_at_ms, act));
             }
+            if let Some(title) = row.title.as_deref()
+                && entry
+                    .latest_title
+                    .is_none_or(|(prev_ts, _)| row.last_active_at_ms >= prev_ts)
+            {
+                entry.latest_title = Some((row.last_active_at_ms, title));
+            }
         }
 
         let mut sorted: Vec<GroupedChat<'_>> = grouped
             .into_iter()
             .map(|(id, acc)| GroupedChat {
                 id,
+                title: acc.latest_title.map(|(_, title)| title),
                 last_active_at_ms: acc.last_active_at_ms,
                 tokens: acc.tokens,
                 usd: acc.has_usd.then_some(acc.usd),
@@ -358,7 +369,7 @@ pub(super) fn build_recent_chats(
             chat.last_active_at_ms > 0 && now_ms - chat.last_active_at_ms <= ACTIVE_CHAT_WINDOW_MS;
         ids.push(chat.id.clone());
         rows.push(RecentChatRow {
-            title: chat_name(chat.id).into(),
+            title: chat_name(chat.id, chat.title).into(),
             meta: format!(
                 "{} · {} · {}",
                 chat.id.collector, chat.id.client, chat.models

@@ -115,7 +115,11 @@ pub(super) fn format_reset(reset_ms: Option<i64>, now: DateTime<Utc>) -> String 
     }
 }
 
-/// Labels a chat with its session identifier or a fallback when missing.
-pub(super) fn chat_name(chat: &ChatId) -> &str {
-    chat.session.as_deref().unwrap_or("Unidentified session")
+/// Labels a chat with its human-readable title when available, falling back to its session ID.
+pub(super) fn chat_name<'a>(chat: &'a ChatId, title: Option<&'a str>) -> &'a str {
+    title
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(chat.session.as_deref())
+        .unwrap_or("Unidentified session")
 }

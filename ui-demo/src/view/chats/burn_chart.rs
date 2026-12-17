@@ -116,6 +116,10 @@ impl State {
             .enumerate()
             .map(|(i, s)| (s.id, i))
             .collect();
+        let title_by_id: HashMap<&ChatId, &str> = summaries
+            .iter()
+            .filter_map(|s| Some((s.id, s.title?)))
+            .collect();
 
         let mut peak_burn: i64 = 0;
         for (id, _) in &ranked {
@@ -143,7 +147,8 @@ impl State {
             let is_selected = selected_id.is_some_and(|sel| sel == *id);
             let chat_index = index_by_id.get(id).map(|&i| i as i32).unwrap_or(-1);
             legend.push(ChatLegendItem {
-                label: short_chat_legend_label(id, *total_tokens).into(),
+                label: short_chat_legend_label(id, title_by_id.get(id).copied(), *total_tokens)
+                    .into(),
                 series_color: slint_color,
                 chat_index,
                 selected: is_selected,
@@ -186,7 +191,13 @@ impl State {
                 active_in_bucket
                     .into_iter()
                     .take(3)
-                    .map(|(id, val)| format!("{}: {}", chat_name(id), compact(val)))
+                    .map(|(id, val)| {
+                        format!(
+                            "{}: {}",
+                            chat_name(id, title_by_id.get(id).copied()),
+                            compact(val)
+                        )
+                    })
                     .collect::<Vec<_>>()
                     .join("  ·  ")
             };
@@ -226,8 +237,18 @@ impl State {
     }
 }
 
-/// Formats a compact legend label (`client · short-id (tokens)`) so all 6 pills stay readable.
-fn short_chat_legend_label(id: &ChatId, tokens: i64) -> String {
+/// Formats a compact legend label (`title (tokens)` or `client · short-id (tokens)`) so all 6 pills stay readable.
+fn short_chat_legend_label(id: &ChatId, title: Option<&str>, tokens: i64) -> String {
+    if let Some(title) = title.map(str::trim).filter(|s| !s.is_empty()) {
+        let mut chars = title.chars();
+        let short: String = chars.by_ref().take(24).collect();
+        let display = if chars.next().is_some() {
+            format!("{}…", short.trim_end())
+        } else {
+            short
+        };
+        return format!("{display} ({})", compact(tokens));
+    }
     let raw = id.session.as_deref().unwrap_or("");
     let trimmed = raw
         .strip_prefix("rollout-")

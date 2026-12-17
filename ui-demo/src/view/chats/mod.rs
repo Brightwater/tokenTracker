@@ -16,6 +16,7 @@ use token_tracker_protocol::{
 /// Aggregated per-chat summary used for sorting, charting, and rendering the master list.
 pub(super) struct ChatSummary<'a> {
     pub(super) id: &'a ChatId,
+    pub(super) title: Option<&'a str>,
     pub(super) rows: Vec<&'a ChatModel>,
     pub(super) last_active_ms: i64,
     pub(super) tokens: Tokens,
@@ -74,6 +75,7 @@ fn build_chat_summaries(data: &Dashboard, now: DateTime<Utc>) -> Vec<ChatSummary
             let mut has_usd = false;
             let mut messages = 0;
             let mut latest_activity: Option<(i64, &str)> = None;
+            let mut latest_title: Option<(i64, &str)> = None;
             for row in &rows {
                 last_active_ms = last_active_ms.max(row.last_active_at_ms);
                 tokens = add_tokens(tokens, row.tokens);
@@ -87,11 +89,17 @@ fn build_chat_summaries(data: &Dashboard, now: DateTime<Utc>) -> Vec<ChatSummary
                 {
                     latest_activity = Some((row.last_active_at_ms, act));
                 }
+                if let Some(title) = row.title.as_deref()
+                    && latest_title.is_none_or(|(prev_ts, _)| row.last_active_at_ms >= prev_ts)
+                {
+                    latest_title = Some((row.last_active_at_ms, title));
+                }
             }
             let is_live = last_active_ms > 0
                 && now_ms.saturating_sub(last_active_ms) <= ACTIVE_CHAT_WINDOW_MS;
             ChatSummary {
                 id,
+                title: latest_title.map(|(_, title)| title),
                 rows,
                 last_active_ms,
                 tokens,
@@ -159,7 +167,7 @@ fn render_chat_list(
             }
             let color = chat_colors.get(s.id).copied();
             ChatListRow {
-                title: chat_name(s.id).into(),
+                title: chat_name(s.id, s.title).into(),
                 collector: s.id.collector.clone().into(),
                 client: s.id.client.clone().into(),
                 models: model_names.join(", ").into(),
@@ -202,7 +210,7 @@ fn render_chat_detail(
     };
 
     let sel_color = chat_colors.get(sel.id).copied();
-    window.set_chat_detail_title(chat_name(sel.id).into());
+    window.set_chat_detail_title(chat_name(sel.id, sel.title).into());
     window.set_chat_detail_subtitle(
         format!(
             "{} · {} · Last active {}",

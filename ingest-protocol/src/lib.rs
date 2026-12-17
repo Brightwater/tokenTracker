@@ -33,6 +33,8 @@ pub struct ChatTotal {
     pub message_count: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 /// Ephemeral live status reported by a collector for one actively changing chat session.
@@ -58,6 +60,8 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source_at_ms: Option<i64>,
         session_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         account: Option<AccountRef>,
         usage: ModelUsage,

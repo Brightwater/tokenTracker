@@ -50,6 +50,9 @@ pub async fn connect(path: &Path) -> Result<SqlitePool, sqlx::Error> {
             sqlx::raw_sql(database_sql!("migrate-v5-to-v6.sql"))
                 .execute(&mut *migration)
                 .await?;
+            sqlx::raw_sql(database_sql!("migrate-v6-to-v7.sql"))
+                .execute(&mut *migration)
+                .await?;
         }
         4 => {
             sqlx::raw_sql(database_sql!("migrate-v4-to-v5.sql"))
@@ -58,16 +61,27 @@ pub async fn connect(path: &Path) -> Result<SqlitePool, sqlx::Error> {
             sqlx::raw_sql(database_sql!("migrate-v5-to-v6.sql"))
                 .execute(&mut *migration)
                 .await?;
+            sqlx::raw_sql(database_sql!("migrate-v6-to-v7.sql"))
+                .execute(&mut *migration)
+                .await?;
         }
         5 => {
             sqlx::raw_sql(database_sql!("migrate-v5-to-v6.sql"))
                 .execute(&mut *migration)
                 .await?;
+            sqlx::raw_sql(database_sql!("migrate-v6-to-v7.sql"))
+                .execute(&mut *migration)
+                .await?;
         }
-        6 => {}
+        6 => {
+            sqlx::raw_sql(database_sql!("migrate-v6-to-v7.sql"))
+                .execute(&mut *migration)
+                .await?;
+        }
+        7 => {}
         _ => {
             return Err(sqlx::Error::Protocol(format!(
-                "unsupported schema version {version}; expected 0, 3, 4, 5, or 6"
+                "unsupported schema version {version}; expected 0, 3, 4, 5, 6, or 7"
             )));
         }
     }

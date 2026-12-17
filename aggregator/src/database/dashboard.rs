@@ -169,6 +169,7 @@ async fn query_snapshot(
                 usd: row.get("estimated_cost_usd"),
                 last_active_at_ms,
                 activity: None,
+                title: row.get("title"),
             }
         })
         .fetch_all(&mut *db)

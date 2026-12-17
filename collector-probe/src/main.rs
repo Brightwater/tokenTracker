@@ -3,6 +3,7 @@ mod config;
 mod observe;
 mod quota;
 mod service;
+mod titles;
 mod tokscale;
 mod watcher;
 

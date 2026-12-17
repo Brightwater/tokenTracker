@@ -43,6 +43,8 @@ pub struct ChatModel {
     pub last_active_at_ms: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]

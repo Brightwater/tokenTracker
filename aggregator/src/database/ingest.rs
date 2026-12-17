@@ -63,6 +63,7 @@ pub async fn resume(pool: &SqlitePool, collector_id: &str) -> Result<Resume, sql
             provider: row.get("model_provider"),
             message_count: row.get("message_count"),
             source_at_ms: row.get("source_at_ms"),
+            title: row.get("title"),
             tokens: Tokens {
                 input: row.get("input_tokens"),
                 output: row.get("output_tokens"),
@@ -134,6 +135,7 @@ async fn store_event(
             observed_at_ms,
             source_at_ms,
             session_id,
+            title,
             account,
             usage,
         } => {
@@ -144,6 +146,7 @@ async fn store_event(
                 .bind(observed_at_ms)
                 .bind(source_at_ms)
                 .bind(session_id)
+                .bind(title)
                 .bind(usage.client)
                 .bind(usage.model)
                 .bind(usage.provider)

@@ -1,4 +1,4 @@
-use crate::{Result, tokscale, watcher};
+use crate::{Result, titles, tokscale, watcher};
 use chrono::Utc;
 use std::{
     collections::{HashMap, HashSet},
@@ -47,13 +47,25 @@ pub fn scan(
             .iter()
             .filter_map(|row| row.session_id.as_deref())
             .collect();
+        let wanted_clients: HashMap<&str, &str> = chats
+            .report
+            .entries
+            .iter()
+            .filter_map(|row| Some((row.session_id.as_deref()?, row.client.as_str())))
+            .collect();
         let mtimes = collect_session_mtimes(&scanner_settings, &wanted_sessions);
+        let session_titles =
+            titles::collect_session_titles(&scanner_settings, &wanted_clients, &mtimes, remote);
 
         for row in chats.report.entries {
             let source_at_ms = row
                 .session_id
                 .as_deref()
                 .and_then(|id| mtimes.get(id).copied());
+            let title = row
+                .session_id
+                .as_deref()
+                .and_then(|id| session_titles.get(id).cloned());
             let usage = ModelUsage {
                 client: row.client,
                 model: row.model,
@@ -76,12 +88,14 @@ pub fn scan(
                 tokens: usage.tokens,
                 message_count: usage.message_count,
                 source_at_ms,
+                title: title.clone(),
             };
             if !remote.chats.contains(&total) {
                 emit(Event::Chat {
                     observed_at_ms: now,
                     source_at_ms,
                     session_id: row.session_id,
+                    title,
                     account: None,
                     usage,
                 })?;

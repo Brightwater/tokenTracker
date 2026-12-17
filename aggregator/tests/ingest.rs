@@ -117,6 +117,7 @@ async fn resume_tracks_reported_usage() {
         observed_at_ms: 1000,
         source_at_ms: Some(900),
         session_id: Some("session".into()),
+        title: Some("Refactor auth".into()),
         account: None,
         usage: usage(input),
     };
@@ -154,6 +155,7 @@ async fn resume_tracks_reported_usage() {
     let resumed_chat = remote.chats.iter().next().unwrap();
     assert_eq!(resumed_chat.tokens.input, 10);
     assert_eq!(resumed_chat.source_at_ms, Some(900));
+    assert_eq!(resumed_chat.title.as_deref(), Some("Refactor auth"));
     assert!(remote.completed_days.contains("2026-11-25"));
 }
 
@@ -184,6 +186,7 @@ async fn chat_event_resolves_explicit_account_reference() {
         observed_at_ms: 1000,
         source_at_ms: None,
         session_id: Some("session-1".into()),
+        title: None,
         account: Some(AccountRef {
             provider: "openai".into(),
             provider_account_id: "test-account".into(),

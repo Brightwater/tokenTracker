@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS chat_usage_readings (
     observed_at_ms INTEGER NOT NULL,
     source_at_ms INTEGER,
     activity TEXT,
+    title TEXT,
     client TEXT NOT NULL,
     session_id TEXT,
     model TEXT NOT NULL,
@@ -98,4 +99,4 @@ CREATE TABLE IF NOT EXISTS model_prices (
     updated_at_ms INTEGER NOT NULL
 );
 
-PRAGMA user_version = 6;
+PRAGMA user_version = 7;
