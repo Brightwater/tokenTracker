@@ -7,6 +7,7 @@ use crate::database::dashboard::{ChatDeltaRow, CollectorAccountRow, QuotaHistory
 const LOOKBACK_DAYS_MS: i64 = 30 * 86_400_000;
 const RESET_JITTER_MS: i64 = 60_000;
 const HOUR_MS: i64 = 3_600_000;
+const MAX_FRESH_WINDOW_GAP_MS: i64 = HOUR_MS;
 const WEEK_MINUTES: i64 = 7 * 24 * 60;
 const WEEKS_PER_MONTH: f64 = 30.0 / 7.0;
 const MIN_CONFIDENT_SAMPLES: usize = 3;
@@ -377,10 +378,13 @@ fn detect_increases(samples: Vec<QuotaSamplePoint>, cutoff_ms: i64) -> Vec<Quota
         if reset <= curr.time_ms {
             continue;
         }
+        let fresh_window = prev.min_used == 0.0
+            && prev.min_reset.is_none()
+            && curr.time_ms - prev.time_ms <= MAX_FRESH_WINDOW_GAP_MS;
         let same_window = prev
             .min_reset
             .is_some_and(|prior| (reset - prior).abs() <= RESET_JITTER_MS)
-            || (prev.min_used == 0.0 && prev.min_reset.is_none());
+            || fresh_window;
         if !same_window {
             continue;
         }
@@ -1092,5 +1096,61 @@ mod tests {
                 .as_deref()
                 .is_some_and(|w| w.contains("Low correlation"))
         );
+    }
+
+    /// Ensures a stale `0%` reading with no reset timestamp cannot span an offline gap into today's window.
+    #[test]
+    fn ignores_stale_zero_reading_across_offline_gap() {
+        let now = 1_800_000_000_000_i64;
+        let reset = now + 5 * HOUR_MS;
+        let collector_accounts = vec![CollectorAccountRow {
+            collector_id: "desktop".into(),
+            provider: "Codex".into(),
+            account_id: Some(1),
+            provider_account_id: Some("acct-1".into()),
+        }];
+        let stale_quota = vec![
+            QuotaHistoryRow {
+                collector_id: "desktop".into(),
+                provider: "Codex".into(),
+                account_id: Some(1),
+                provider_account_id: Some("acct-1".into()),
+                limiter: "primary".into(),
+                window_name: "5h".into(),
+                window_minutes: Some(300),
+                time_ms: now - 10 * 24 * HOUR_MS,
+                resets_at_ms: None,
+                used_percent: 0.0,
+            },
+            QuotaHistoryRow {
+                collector_id: "desktop".into(),
+                provider: "Codex".into(),
+                account_id: Some(1),
+                provider_account_id: Some("acct-1".into()),
+                limiter: "primary".into(),
+                window_name: "5h".into(),
+                window_minutes: Some(300),
+                time_ms: now,
+                resets_at_ms: Some(reset),
+                used_percent: 30.0,
+            },
+        ];
+        let deltas = vec![ChatDeltaRow {
+            collector_id: "desktop".into(),
+            client: "codex".into(),
+            session_id: Some("offline-chat".into()),
+            model: "gpt-5".into(),
+            model_provider: Some("openai".into()),
+            account_id: None,
+            observed_at_ms: now - 5 * 24 * HOUR_MS,
+            total_tokens: 100_000,
+            prior_tokens: Some(0),
+            token_deltas: None,
+            cost_delta: Some(50.0),
+        }];
+
+        let analysis = analyze(&stale_quota, &collector_accounts, &deltas, now);
+        assert!(analysis.estimates.is_empty());
+        assert!(analysis.subscription_values.is_empty());
     }
 }
