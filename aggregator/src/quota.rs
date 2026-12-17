@@ -354,30 +354,50 @@ fn dedupe_samples(rows: &[QuotaHistoryRow]) -> Vec<QuotaSamplePoint> {
     grouped.into_values().collect()
 }
 
-/// Finds consecutive same-window quota jumps with no conflicting readings at either endpoint.
+/// Finds same-window quota jumps, holding the interval start across flat polls so delayed quota ticks still capture prior chat cost.
 fn detect_increases(samples: Vec<QuotaSamplePoint>, cutoff_ms: i64) -> Vec<QuotaIncrease> {
     let mut increases = Vec::new();
-    for pair in samples.windows(2) {
-        let [prev, curr] = pair else { continue };
+    let mut anchor: Option<&QuotaSamplePoint> = None;
+
+    for curr in &samples {
+        if curr.max_used != curr.min_used {
+            anchor = None;
+            continue;
+        }
+
+        let Some(prev) = anchor else {
+            anchor = Some(curr);
+            continue;
+        };
+
         let same_series = prev.provider == curr.provider
             && prev.account_key == curr.account_key
             && prev.limiter == curr.limiter
             && prev.window_name == curr.window_name;
-        if !same_series || curr.time_ms < cutoff_ms {
+        if !same_series {
+            anchor = Some(curr);
             continue;
         }
-        if curr.min_used <= prev.min_used
-            || curr.max_used != curr.min_used
-            || prev.max_used != prev.min_used
+
+        // Advance consecutive idle `0% / NULL` polls so the fresh-window anchor stays current.
+        if prev.min_used == 0.0
+            && prev.min_reset.is_none()
+            && curr.min_used == 0.0
+            && curr.min_reset.is_none()
         {
+            anchor = Some(curr);
             continue;
         }
+
         let Some(reset) = curr.min_reset else {
+            anchor = Some(curr);
             continue;
         };
         if reset <= curr.time_ms {
+            anchor = Some(curr);
             continue;
         }
+
         let fresh_window = prev.min_used == 0.0
             && prev.min_reset.is_none()
             && curr.time_ms - prev.time_ms <= MAX_FRESH_WINDOW_GAP_MS;
@@ -385,25 +405,36 @@ fn detect_increases(samples: Vec<QuotaSamplePoint>, cutoff_ms: i64) -> Vec<Quota
             .min_reset
             .is_some_and(|prior| (reset - prior).abs() <= RESET_JITTER_MS)
             || fresh_window;
-        if !same_window {
+        if !same_window || curr.min_used < prev.min_used {
+            anchor = Some(curr);
             continue;
         }
 
-        increases.push(QuotaIncrease {
-            provider_lower: curr.provider.to_ascii_lowercase(),
-            provider: curr.provider.clone(),
-            account_id: curr.account_id,
-            provider_account_id: curr.provider_account_id.clone(),
-            quota_collector_id: curr.quota_collector_id.clone(),
-            quota_scope: curr.quota_scope.clone(),
-            limiter: curr.limiter.clone(),
-            window_name: curr.window_name.clone(),
-            window_minutes: curr.window_minutes.or(prev.window_minutes),
-            start_ms: prev.time_ms,
-            end_ms: curr.time_ms,
-            points: curr.min_used - prev.min_used,
-        });
+        // Hold `anchor` across flat readings in the same window so chats during a flat poll
+        // are included when the provider's quota percentage catches up on a later poll.
+        if curr.min_used == prev.min_used {
+            continue;
+        }
+
+        if curr.time_ms >= cutoff_ms {
+            increases.push(QuotaIncrease {
+                provider_lower: curr.provider.to_ascii_lowercase(),
+                provider: curr.provider.clone(),
+                account_id: curr.account_id,
+                provider_account_id: curr.provider_account_id.clone(),
+                quota_collector_id: curr.quota_collector_id.clone(),
+                quota_scope: curr.quota_scope.clone(),
+                limiter: curr.limiter.clone(),
+                window_name: curr.window_name.clone(),
+                window_minutes: curr.window_minutes.or(prev.window_minutes),
+                start_ms: prev.time_ms,
+                end_ms: curr.time_ms,
+                points: curr.min_used - prev.min_used,
+            });
+        }
+        anchor = Some(curr);
     }
+
     increases
 }
 
@@ -1152,5 +1183,66 @@ mod tests {
         let analysis = analyze(&stale_quota, &collector_accounts, &deltas, now);
         assert!(analysis.estimates.is_empty());
         assert!(analysis.subscription_values.is_empty());
+    }
+
+    /// Verifies that chat cost incurred during flat quota polls is captured when the quota tick arrives later.
+    #[test]
+    fn captures_chat_cost_across_flat_quota_polls() {
+        let now = 1_800_000_000_000_i64;
+        let reset = now + 7 * 24 * HOUR_MS;
+        let collector_accounts = vec![CollectorAccountRow {
+            collector_id: "desktop".into(),
+            provider: "Antigravity".into(),
+            account_id: Some(1),
+            provider_account_id: Some("gemini-models".into()),
+        }];
+        let make_quota = |offset_ms: i64, used_percent: f64| QuotaHistoryRow {
+            collector_id: "desktop".into(),
+            provider: "Antigravity".into(),
+            account_id: Some(1),
+            provider_account_id: Some("gemini-models".into()),
+            limiter: String::new(),
+            window_name: "weekly".into(),
+            window_minutes: Some(WEEK_MINUTES),
+            time_ms: now + offset_ms,
+            resets_at_ms: Some(reset),
+            used_percent,
+        };
+        let make_delta = |offset_ms: i64, total: i64, prior: i64, cost: f64| ChatDeltaRow {
+            collector_id: "desktop".into(),
+            client: "antigravity-cli".into(),
+            session_id: Some("s1".into()),
+            model: "gemini-3.1-pro".into(),
+            model_provider: Some("google".into()),
+            account_id: None,
+            observed_at_ms: now + offset_ms,
+            total_tokens: total,
+            prior_tokens: Some(prior),
+            token_deltas: None,
+            cost_delta: Some(cost),
+        };
+
+        // Quota lags one poll behind chat turns:
+        // -240s: 10.0% -> -180s: 10.0% ($2.00 turn) -> -120s: 11.5% ($0.10 turn)
+        // -> -60s: 11.5% ($1.50 turn) -> 0s: 13.0% (idle)
+        let quota_rows = vec![
+            make_quota(-240_000, 10.0),
+            make_quota(-180_000, 10.0),
+            make_quota(-120_000, 11.5),
+            make_quota(-60_000, 11.5),
+            make_quota(0, 13.0),
+        ];
+        let deltas = vec![
+            make_delta(-200_000, 2_000, 1_000, 2.0),
+            make_delta(-150_000, 2_100, 2_000, 0.1),
+            make_delta(-90_000, 3_600, 2_100, 1.5),
+        ];
+
+        let values =
+            extrapolate_subscription_values(&quota_rows, &collector_accounts, &deltas, now);
+        assert_eq!(values.len(), 1);
+        assert!((values[0].observed_points - 3.0).abs() < 1e-9);
+        assert!((values[0].observed_usd - 3.6).abs() < 1e-9);
+        assert!((values[0].full_window_usd - 120.0).abs() < 1e-9);
     }
 }
