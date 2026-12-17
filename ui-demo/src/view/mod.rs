@@ -1,17 +1,23 @@
+mod buckets;
 mod chats;
+mod format;
 mod overview;
 mod settings;
 mod subscriptions;
 mod trend_chart;
 
 use crate::DemoWindow;
-use chrono::{DateTime, Local, TimeZone, Utc};
+use chrono::Utc;
+use format::{
+    add_tokens, cache_rate_text, chat_name, compact, format_reset, format_usd, format_usd_exact,
+    relative_time, token_split_text,
+};
 use slint::{ModelRc, VecModel};
 use std::rc::Rc;
-use token_tracker_protocol::{
-    Tokens,
-    dashboard::{ChatId, Dashboard},
-};
+use token_tracker_protocol::dashboard::{ChatId, Dashboard};
+
+/// Chats updated within this window are treated as actively running in Overview and Chats views.
+pub(super) const ACTIVE_CHAT_WINDOW_MS: i64 = 5 * 60 * 1000;
 
 /// Active time window used for Overview totals, charts, and top-subscription ranking.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -286,126 +292,4 @@ impl State {
 /// Wraps a Rust vector into a Slint `ModelRc` for list bindings.
 pub(super) fn list<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
     ModelRc::from(Rc::new(VecModel::from(items)))
-}
-
-/// Formats token counts compactly (`1.4M`, `320k`, `840`).
-pub(super) fn compact(value: i64) -> String {
-    let abs = value.unsigned_abs() as f64;
-    let sign = if value < 0 { "-" } else { "" };
-    if abs >= 1_000_000_000.0 {
-        format!("{sign}{:.2}B", abs / 1_000_000_000.0)
-    } else if abs >= 1_000_000.0 {
-        format!("{sign}{:.2}M", abs / 1_000_000.0)
-    } else if abs >= 1_000.0 {
-        format!("{sign}{:.1}k", abs / 1_000.0)
-    } else {
-        format!("{value}")
-    }
-}
-
-/// Formats an optional USD value, showing an em-dash when unpriced.
-pub(super) fn format_usd(value: Option<f64>) -> String {
-    match value {
-        Some(v) if v >= 100.0 => format!("${v:.0}"),
-        Some(v) if v >= 1.0 => format!("${v:.2}"),
-        Some(v) if v > 0.0 => format!("${v:.3}"),
-        Some(_) => "$0.00".into(),
-        None => "—".into(),
-    }
-}
-
-/// Formats a non-optional USD value cleanly.
-pub(super) fn format_usd_exact(v: f64) -> String {
-    if v >= 100.0 {
-        format!("${v:.0}")
-    } else if v >= 1.0 {
-        format!("${v:.2}")
-    } else if v > 0.0 {
-        format!("${v:.3}")
-    } else {
-        "$0.00".into()
-    }
-}
-
-/// Formats a token bundle into `In / Out / Cached` summary text.
-pub(super) fn token_split_text(tokens: Tokens) -> String {
-    let cached = tokens.cache_read + tokens.cache_write;
-    let output = tokens.output + tokens.reasoning;
-    format!(
-        "In {} · Out {} · Cached {}",
-        compact(tokens.input),
-        compact(output),
-        compact(cached)
-    )
-}
-
-/// Computes cache hit percentage (`cache_read / (input + cache_read)`) formatted for display.
-pub(super) fn cache_rate_text(tokens: Tokens) -> String {
-    let denom = tokens.input + tokens.cache_read;
-    if denom <= 0 {
-        return "—".into();
-    }
-    format!("{:.1}%", 100.0 * tokens.cache_read as f64 / denom as f64)
-}
-
-/// Adds two `Tokens` structs component-wise.
-pub(super) fn add_tokens(a: Tokens, b: Tokens) -> Tokens {
-    Tokens {
-        input: a.input + b.input,
-        output: a.output + b.output,
-        cache_read: a.cache_read + b.cache_read,
-        cache_write: a.cache_write + b.cache_write,
-        reasoning: a.reasoning + b.reasoning,
-    }
-}
-
-/// Formats a UTC millisecond timestamp as a short relative age (`Just now`, `4m ago`, `2d ago`).
-pub(super) fn relative_time(timestamp_ms: i64, now: DateTime<Utc>) -> String {
-    if timestamp_ms <= 0 {
-        return String::new();
-    }
-    let delta_secs = (now.timestamp_millis() - timestamp_ms).max(0) / 1000;
-    if delta_secs < 45 {
-        "Just now".into()
-    } else if delta_secs < 3_600 {
-        format!("{}m ago", delta_secs / 60)
-    } else if delta_secs < 86_400 {
-        format!("{}h ago", delta_secs / 3_600)
-    } else if delta_secs < 86_400 * 14 {
-        format!("{}d ago", delta_secs / 86_400)
-    } else {
-        Utc.timestamp_millis_opt(timestamp_ms)
-            .single()
-            .map(|dt| dt.with_timezone(&Local).format("%b %d").to_string())
-            .unwrap_or_else(|| "Unknown".into())
-    }
-}
-
-/// Formats a quota window reset timestamp as a readable countdown (`Resets in 2d 14h`).
-pub(super) fn format_reset(reset_ms: Option<i64>, now: DateTime<Utc>) -> String {
-    let Some(reset_ms) = reset_ms else {
-        return "Reset time unavailable".into();
-    };
-    if reset_ms <= 0 {
-        return "Reset time unavailable".into();
-    }
-    let remaining_secs = (reset_ms - now.timestamp_millis()) / 1000;
-    if remaining_secs <= 0 {
-        return "Resetting soon".into();
-    }
-    let days = remaining_secs / 86_400;
-    let hours = (remaining_secs % 86_400) / 3_600;
-    let mins = (remaining_secs % 3_600) / 60;
-    if days > 0 {
-        format!("Resets in {days}d {hours}h")
-    } else if hours > 0 {
-        format!("Resets in {hours}h {mins}m")
-    } else {
-        format!("Resets in {mins}m")
-    }
-}
-
-/// Labels a chat with its session identifier or a fallback when missing.
-pub(super) fn chat_name(chat: &ChatId) -> &str {
-    chat.session.as_deref().unwrap_or("Unidentified session")
 }

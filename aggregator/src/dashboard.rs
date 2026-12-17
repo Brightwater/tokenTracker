@@ -9,7 +9,9 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use token_tracker_protocol::dashboard::{CollectorStatus, DailyModel, Dashboard, QuotaPoint};
+use token_tracker_protocol::dashboard::{
+    ChatActivity, CollectorStatus, DailyModel, Dashboard, QuotaPoint,
+};
 use tracing::error;
 
 use crate::{
@@ -145,6 +147,21 @@ fn build_dashboard(
         })
         .collect();
 
+    let activity = data
+        .activity
+        .into_iter()
+        .map(|act| {
+            let usd = catalog.calculate_cost(&act.model, act.provider.as_deref(), act.tokens);
+            ChatActivity {
+                chat: act.chat,
+                model: act.model,
+                hour_ms: act.hour_ms,
+                tokens: act.tokens,
+                usd,
+            }
+        })
+        .collect();
+
     for delta in &mut data.chat_deltas {
         if let Some(tokens) = delta.token_deltas
             && let Some(cost) =
@@ -166,7 +183,7 @@ fn build_dashboard(
     Dashboard {
         chats: data.chats,
         days,
-        activity: data.activity,
+        activity,
         quota: quota_points,
         estimates: analysis.estimates,
         subscription_values: analysis.subscription_values,

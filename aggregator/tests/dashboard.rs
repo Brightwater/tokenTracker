@@ -289,6 +289,10 @@ async fn centralized_model_prices_drive_dashboard_costs_and_subscription_values(
     assert_eq!(data.chats.len(), 1);
     assert!((data.chats[0].usd.unwrap() - 9.0).abs() < 1e-9);
 
+    // Hourly activity delta: 1M input ($3) + 0.2M output ($3) = $6.00.
+    assert_eq!(data.activity.len(), 1);
+    assert!((data.activity[0].usd.unwrap() - 6.0).abs() < 1e-9);
+
     // Interval delta: 1M input ($3) + 0.2M output ($3) = $6.00 for +2% weekly -> $300/week.
     assert_eq!(data.subscription_values.len(), 1);
     let value = &data.subscription_values[0];

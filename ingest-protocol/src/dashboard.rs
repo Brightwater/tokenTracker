@@ -64,6 +64,8 @@ pub struct ChatActivity {
     pub model: String,
     pub hour_ms: i64,
     pub tokens: Tokens,
+    #[serde(default)]
+    pub usd: Option<f64>,
 }
 
 #[derive(Deserialize, Serialize)]

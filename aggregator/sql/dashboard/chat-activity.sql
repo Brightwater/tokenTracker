@@ -11,6 +11,7 @@ series AS (
         r.client,
         r.session_id,
         r.model,
+        r.model_provider,
         r.observed_at_ms,
         b.first_observed_at_ms,
         r.input_tokens,
@@ -36,6 +37,7 @@ changes AS (
         client,
         session_id,
         model,
+        model_provider,
         observed_at_ms,
         CASE
             WHEN prev_input IS NOT NULL THEN max(0, input_tokens - prev_input)
@@ -69,6 +71,7 @@ SELECT
     client,
     session_id,
     model,
+    model_provider,
     observed_at_ms / 3600000 * 3600000 AS hour_ms,
     sum(input_tokens) AS input_tokens,
     sum(output_tokens) AS output_tokens,
@@ -79,4 +82,4 @@ FROM changes
 WHERE input_tokens IS NOT NULL
   AND (input_tokens + output_tokens + cache_read_tokens + cache_write_tokens + reasoning_tokens) > 0
   AND observed_at_ms >= unixepoch('now', '-32 days') * 1000
-GROUP BY collector_id, client, session_id, model, hour_ms;
+GROUP BY collector_id, client, session_id, model, model_provider, hour_ms;
