@@ -73,3 +73,24 @@ The aggregator keeps startup in `main.rs` with flat sibling modules for [configu
 The collector follows Tokscale’s default Git branch. Its lockfile records the revision used in a build. To pick up parser updates manually, run `cargo update -p tokscale-core`, run the Rust checks, and rebuild the collector.
 
 Run `bash scripts/check-rust.sh` from the repository root to check formatting, Clippy lints across all targets (warnings as errors), and workspace tests using the committed `Cargo.lock`. On Ubuntu the UI build needs `libfontconfig-dev`.
+
+## Platform notes & backlog
+
+### Provider data sources
+- **Token counts & daily rollups:** `tokscale-core` parses per-chat totals, completed daily rollups, and client scan roots across all supported clients.
+- **Chat titles (`collector-probe/src/titles/`):**
+  - **Antigravity (CLI & IDE):** reads sibling `annotations/<session_id>.pbtxt` (`title:"..."`, covering both auto-generated and renamed sidebar titles), falling back to the first `USER_INPUT` in `transcript.jsonl`.
+  - **Codex CLI:** reads `~/.codex/session_index.jsonl` (`thread_name` from `/rename`), falling back to the first `user_message` in `rollout-*.jsonl`.
+  - **Claude Code:** reads the tail of `<session_id>.jsonl` for `custom-title` (`/rename`) or `summary`, falling back to the first non-command `user` prompt.
+- **Quota polling (`collector-probe/src/quota.rs`):** Codex and Claude poll their OAuth usage endpoints directly; Antigravity reads the cache written by `collector-probe agy-statusline` (`agy-quota.json`). Antigravity IDE tokens and titles work automatically, but IDE-only usage without an open CLI session does not refresh Antigravity quota percentages.
+
+### Cross-platform notes
+- **Linux:** `collector-probe` spawns `scan-worker` via `/proc/self/exe` so replacing the binary on disk does not break scans before restarting the daemon.
+- **Windows:** All crates compile cross-platform, and `scan-worker` uses `CREATE_NO_WINDOW` (`0x08000000`) to avoid flashing a console window. Native Windows service / Task Scheduler scripts are not included yet.
+- **macOS (deferred):** Compiles cross-platform, but Claude Code OAuth credentials on macOS live in Keychain rather than `~/.claude/.credentials.json`, and `launchd` templates are not included yet.
+
+### Backlog
+- Chats page search box and client filter (`All / Antigravity / Codex / Claude`).
+- Optional monthly plan cost per subscription to display `Est. Value / Plan Cost` ROI.
+- Hourly rollup option for Pearson `r` on subscription value estimates to smooth sub-minute poll jitter.
+- Surface models missing from `model_prices` in Settings.

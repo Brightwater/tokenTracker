@@ -18,6 +18,17 @@ macro_rules! database_sql {
 
 pub(crate) const BEGIN_IMMEDIATE_SQL: &str = database_sql!("begin-immediate.sql");
 
+const MIN_MIGRATABLE_SCHEMA_VERSION: i64 = 3;
+const CURRENT_SCHEMA_VERSION: i64 = 7;
+
+/// Ordered forward migrations applied sequentially when opening an older database.
+const MIGRATIONS: &[(i64, &str)] = &[
+    (3, database_sql!("migrate-v3-to-v4.sql")),
+    (4, database_sql!("migrate-v4-to-v5.sql")),
+    (5, database_sql!("migrate-v5-to-v6.sql")),
+    (6, database_sql!("migrate-v6-to-v7.sql")),
+];
+
 /// Opens the usage database with concurrent reads and a bounded wait for competing writers.
 pub async fn connect(path: &Path) -> Result<SqlitePool, sqlx::Error> {
     let options = SqliteConnectOptions::new()
@@ -40,48 +51,16 @@ pub async fn connect(path: &Path) -> Result<SqlitePool, sqlx::Error> {
                 .execute(&mut *migration)
                 .await?;
         }
-        3 => {
-            sqlx::raw_sql(database_sql!("migrate-v3-to-v4.sql"))
-                .execute(&mut *migration)
-                .await?;
-            sqlx::raw_sql(database_sql!("migrate-v4-to-v5.sql"))
-                .execute(&mut *migration)
-                .await?;
-            sqlx::raw_sql(database_sql!("migrate-v5-to-v6.sql"))
-                .execute(&mut *migration)
-                .await?;
-            sqlx::raw_sql(database_sql!("migrate-v6-to-v7.sql"))
-                .execute(&mut *migration)
-                .await?;
+        v if (MIN_MIGRATABLE_SCHEMA_VERSION..=CURRENT_SCHEMA_VERSION).contains(&v) => {
+            for &(from_version, sql) in MIGRATIONS {
+                if v <= from_version {
+                    sqlx::raw_sql(sql).execute(&mut *migration).await?;
+                }
+            }
         }
-        4 => {
-            sqlx::raw_sql(database_sql!("migrate-v4-to-v5.sql"))
-                .execute(&mut *migration)
-                .await?;
-            sqlx::raw_sql(database_sql!("migrate-v5-to-v6.sql"))
-                .execute(&mut *migration)
-                .await?;
-            sqlx::raw_sql(database_sql!("migrate-v6-to-v7.sql"))
-                .execute(&mut *migration)
-                .await?;
-        }
-        5 => {
-            sqlx::raw_sql(database_sql!("migrate-v5-to-v6.sql"))
-                .execute(&mut *migration)
-                .await?;
-            sqlx::raw_sql(database_sql!("migrate-v6-to-v7.sql"))
-                .execute(&mut *migration)
-                .await?;
-        }
-        6 => {
-            sqlx::raw_sql(database_sql!("migrate-v6-to-v7.sql"))
-                .execute(&mut *migration)
-                .await?;
-        }
-        7 => {}
         _ => {
             return Err(sqlx::Error::Protocol(format!(
-                "unsupported schema version {version}; expected 0, 3, 4, 5, 6, or 7"
+                "unsupported schema version {version}; expected 0 or {MIN_MIGRATABLE_SCHEMA_VERSION}..={CURRENT_SCHEMA_VERSION}"
             )));
         }
     }

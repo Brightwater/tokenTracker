@@ -229,20 +229,18 @@ fn poll(client: &Client, endpoint: &str) -> Result<Resume> {
         .json()?)
 }
 
-/// Runs the Tokscale scan in a short-lived child process so the OS reclaims all scan memory on exit.
-fn sync(
-    client: &Client,
-    endpoint: &str,
-    remote: &Resume,
-    include_completed_days: bool,
-) -> Result<i64> {
-    let exe = env::current_exe()?;
+/// Builds the `scan-worker` command, using `/proc/self/exe` on Linux and hiding console flashes on Windows.
+fn scan_worker_command(include_completed_days: bool) -> Result<Command> {
     let flag = if include_completed_days {
         "--days"
     } else {
         "--chats"
     };
-    let mut cmd = Command::new(exe);
+    #[cfg(target_os = "linux")]
+    let mut cmd = Command::new("/proc/self/exe");
+    #[cfg(not(target_os = "linux"))]
+    let mut cmd = Command::new(env::current_exe()?);
+
     cmd.args(["scan-worker", flag])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -250,6 +248,23 @@ fn sync(
     if env::var_os("RAYON_NUM_THREADS").is_none() {
         cmd.env("RAYON_NUM_THREADS", "2");
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    Ok(cmd)
+}
+
+/// Runs the Tokscale scan in a short-lived child process so the OS reclaims all scan memory on exit.
+fn sync(
+    client: &Client,
+    endpoint: &str,
+    remote: &Resume,
+    include_completed_days: bool,
+) -> Result<i64> {
+    let mut cmd = scan_worker_command(include_completed_days)?;
 
     let mut child = cmd.spawn()?;
     if let Some(mut stdin) = child.stdin.take() {
