@@ -2,8 +2,6 @@ mod antigravity;
 mod claude;
 mod codex;
 
-pub use antigravity::cache_ls_session_from_env as cache_antigravity_session_from_env;
-
 use crate::watcher;
 use std::{
     collections::{HashMap, HashSet},
@@ -41,18 +39,18 @@ pub fn collect_session_titles(
         .collect();
 
     let home = tokscale_core::paths::home_dir();
+    let sources = watcher::sources(settings).ok();
 
-    // 1. Live/renamed titles from Antigravity's local Language Server (when running).
-    let has_antigravity = wanted.values().any(|c| c.starts_with("antigravity"));
-    if has_antigravity && let Some(ref home_dir) = home {
-        let ls_titles = antigravity::fetch_ls_titles(home_dir);
-        for (&sid, &client) in wanted {
-            if client.starts_with("antigravity")
-                && let Some(title) = ls_titles.get(sid)
-            {
-                titles.insert(sid.to_owned(), title.clone());
-            }
-        }
+    // 1. Sidebar/renamed titles from Antigravity `annotations/<session_id>.pbtxt`.
+    let wanted_antigravity: HashSet<&str> = wanted
+        .iter()
+        .filter(|(_, client)| client.starts_with("antigravity"))
+        .map(|(&sid, _)| sid)
+        .collect();
+    if !wanted_antigravity.is_empty() {
+        let annotation_dirs = antigravity_annotation_dirs(sources.as_ref(), home.as_deref());
+        let ann_titles = antigravity::load_annotation_titles(&annotation_dirs, &wanted_antigravity);
+        titles.extend(ann_titles);
     }
 
     // 2. Custom `/rename` titles from Codex's `~/.codex/session_index.jsonl`.
@@ -89,7 +87,7 @@ pub fn collect_session_titles(
     }
 
     // 4. Fall back to reading the head/tail of local transcript files for remaining sessions.
-    let Ok(sources) = watcher::sources(settings) else {
+    let Some(sources) = sources else {
         return titles;
     };
     let wanted_ids: HashSet<&str> = need_file_scan.keys().copied().collect();
@@ -113,6 +111,35 @@ pub fn collect_session_titles(
     }
 
     titles
+}
+
+/// Derives Antigravity `annotations/` directories sibling to discovered `conversations` or `brain` roots.
+fn antigravity_annotation_dirs(
+    sources: Option<&watcher::Sources>,
+    home: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(sources) = sources {
+        for (client, root) in sources.client_roots() {
+            if !client.starts_with("antigravity") {
+                continue;
+            }
+            let Some(parent) = root.parent() else {
+                continue;
+            };
+            let ann = parent.join("annotations");
+            if !dirs.contains(&ann) {
+                dirs.push(ann);
+            }
+        }
+    }
+    if let Some(home) = home {
+        let fallback = home.join(".gemini/antigravity-cli/annotations");
+        if !dirs.contains(&fallback) {
+            dirs.push(fallback);
+        }
+    }
+    dirs
 }
 
 /// Dispatches transcript title extraction to the provider-specific parser for `client`.
@@ -220,9 +247,20 @@ mod tests {
     use super::*;
     use std::fs;
 
-    /// Verifies Antigravity transcript fallback strips `<USER_REQUEST>` tags and truncates cleanly.
+    /// Verifies Antigravity `.pbtxt` annotation parsing (including escapes) and transcript fallback.
     #[test]
     fn extracts_antigravity_transcript_title() {
+        assert_eq!(
+            antigravity::parse_pbtxt_title("title:\"TokenTrackerDev\"").as_deref(),
+            Some("TokenTrackerDev")
+        );
+        assert_eq!(
+            antigravity::parse_pbtxt_title("pinned: true title: \"Fix \\\"quote\\\" \\\\ path\"")
+                .as_deref(),
+            Some("Fix \"quote\" \\ path")
+        );
+        assert_eq!(antigravity::parse_pbtxt_title("archived: true"), None);
+
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("transcript.jsonl");
         fs::write(
