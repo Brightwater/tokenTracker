@@ -330,6 +330,7 @@ struct CachedAgyQuota {
 
 /// Handles `collector-probe agy-statusline` by caching Antigravity quota JSON from stdin and printing a short statusline.
 pub fn run_agy_statusline() -> Result<()> {
+    crate::titles::cache_antigravity_session_from_env();
     let mut input = String::new();
     io::stdin().read_to_string(&mut input)?;
     let trimmed = input.trim();

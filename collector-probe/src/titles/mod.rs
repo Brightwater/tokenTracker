@@ -2,6 +2,8 @@ mod antigravity;
 mod claude;
 mod codex;
 
+pub use antigravity::cache_ls_session_from_env as cache_antigravity_session_from_env;
+
 use crate::watcher;
 use std::{
     collections::{HashMap, HashSet},
