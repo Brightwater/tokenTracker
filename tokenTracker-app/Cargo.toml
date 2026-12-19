@@ -1,0 +1,22 @@
+[package]
+name = "tokenTracker-app"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "token_tracker_app"
+
+[dependencies]
+chrono = "0.4"
+dirs = "5"
+tempfile = "3"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+tiny-skia = "0.12"
+tokenTracker-aggregator = { path = "../tokenTracker-aggregator" }
+tokenTracker-collector = { path = "../tokenTracker-collector" }
+token-tracker-protocol = { path = "../ingest-protocol" }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-2"] }
+
+[build-dependencies]
+slint-build = "=1.19.1"

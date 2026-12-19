@@ -1,0 +1,335 @@
+import { ListView, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import {
+    ChatBurnBucket,
+    ChatLegendItem,
+    MultiChatBurnChart,
+} from "charts.slint";
+import {
+    Card,
+    LiveBadge,
+    MetricCard,
+    PillButton,
+    ProgressBar,
+} from "components.slint";
+
+export struct ChatListRow {
+    title: string,
+    collector: string,
+    client: string,
+    models: string,
+    last-active: string,
+    tokens: string,
+    usd: string,
+    share: float,
+    has-color: bool,
+    series-color: color,
+    is-live: bool,
+    activity: string,
+}
+
+export struct ChatModelDetail {
+    model: string,
+    provider: string,
+    breakdown: string,
+    tokens: string,
+    usd: string,
+    share: float,
+}
+
+export component ChatsView inherits VerticalLayout {
+    in property <[ChatListRow]> chats: [];
+    in property <int> selected-index: 0;
+    in property <int> sort-mode: 0; // 0 = Recent, 1 = Tokens, 2 = Value
+
+    in property <int> chart-range: 1; // 0 = 24h, 1 = 7d, 2 = 30d
+    in property <string> chart-subtitle: "";
+    in property <[ChatLegendItem]> chart-legend: [];
+    in property <image> chart-image;
+    in property <[ChatBurnBucket]> chart-points: [];
+    in property <[string]> chart-y-ticks: [];
+
+    in property <string> detail-title: "Select a chat";
+    in property <string> detail-subtitle: "";
+    in property <bool> detail-has-color: false;
+    in property <color> detail-series-color: transparent;
+    in property <bool> detail-is-live: false;
+    in property <string> detail-activity: "";
+    in property <string> detail-tokens: "0";
+    in property <string> detail-tokens-note: "";
+    in property <string> detail-usd: "—";
+    in property <string> detail-cache: "—";
+    in property <string> detail-cache-note: "";
+    in property <string> detail-messages: "0";
+    in property <[ChatModelDetail]> detail-models: [];
+
+    callback select-chat(int);
+    callback set-sort(int);
+    callback select-chart-range(int);
+    callback chart-resized(int, int);
+
+    padding: Theme.space-lg;
+    spacing: Theme.space-md;
+
+    // Top: Per-chat colored token burn chart
+    MultiChatBurnChart {
+        title: "Chat Token Burn";
+        subtitle: root.chart-subtitle;
+        range-index: root.chart-range;
+        legend: root.chart-legend;
+        chart-image: root.chart-image;
+        points: root.chart-points;
+        y-ticks: root.chart-y-ticks;
+        select-range(r) => { root.select-chart-range(r); }
+        select-chat(idx) => { root.select-chat(idx); }
+        chart-resized(w, h) => { root.chart-resized(w, h); }
+    }
+
+    // Sort controls bar
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+
+        Text {
+            text: "Conversations (" + root.chats.length + ")";
+            font-size: Theme.font-md;
+            font-weight: 600;
+            color: Theme.text-primary;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+
+        HorizontalLayout {
+            spacing: 4px * Theme.scale;
+            PillButton {
+                label: "Most Recent";
+                active: root.sort-mode == 0;
+                clicked => { root.set-sort(0); }
+            }
+            PillButton {
+                label: "Most Tokens";
+                active: root.sort-mode == 1;
+                clicked => { root.set-sort(1); }
+            }
+            PillButton {
+                label: "Highest Value";
+                active: root.sort-mode == 2;
+                clicked => { root.set-sort(2); }
+            }
+        }
+    }
+
+    // Master-detail split
+    HorizontalLayout {
+        vertical-stretch: 1;
+        spacing: Theme.space-md;
+
+        // Left: Virtualized chat list
+        Card {
+            horizontal-stretch: 3;
+
+            if root.chats.length == 0: Text {
+                text: "No chats recorded yet";
+                font-size: Theme.font-sm;
+                color: Theme.text-muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            if root.chats.length > 0: ListView {
+                for row[idx] in root.chats: Rectangle {
+                    height: 64px * Theme.scale;
+                    background: transparent;
+
+                    Rectangle {
+                        x: Theme.space-sm;
+                        y: 2px * Theme.scale;
+                        width: parent.width - Theme.space-sm * 2;
+                        height: parent.height - 4px * Theme.scale;
+                        border-radius: Theme.radius-sm;
+                        background: idx == root.selected-index ? Theme.bg-selected
+                            : (chat-touch.has-hover ? Theme.bg-hover : transparent);
+                        border-width: idx == root.selected-index ? 1px : 0px;
+                        border-color: Theme.border-accent;
+
+                        VerticalLayout {
+                            padding-left: Theme.space-md;
+                            padding-right: Theme.space-md;
+                            padding-top: 7px * Theme.scale;
+                            padding-bottom: 7px * Theme.scale;
+                            spacing: 4px * Theme.scale;
+
+                            HorizontalLayout {
+                                spacing: Theme.space-sm;
+                                if row.has-color: Rectangle {
+                                    width: 8px * Theme.scale;
+                                    height: 8px * Theme.scale;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 4px * Theme.scale;
+                                    background: row.series-color;
+                                }
+                                Text {
+                                    text: row.title;
+                                    font-size: Theme.font-sm;
+                                    font-weight: 600;
+                                    color: Theme.text-primary;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                if row.is-live: LiveBadge {
+                                    compact: true;
+                                    activity: row.activity;
+                                }
+                                Text {
+                                    text: row.last-active;
+                                    font-size: Theme.font-xs;
+                                    color: Theme.accent-strong;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: Theme.space-sm;
+                                Text {
+                                    text: row.collector + " · " + row.client + " · " + row.models;
+                                    font-size: Theme.font-xs;
+                                    color: Theme.text-muted;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: row.tokens;
+                                    font-size: Theme.font-xs;
+                                    font-weight: 500;
+                                    color: Theme.text-secondary;
+                                }
+                                Text {
+                                    text: row.usd;
+                                    font-size: Theme.font-xs;
+                                    font-weight: 600;
+                                    color: Theme.text-primary;
+                                }
+                            }
+                        }
+
+                        chat-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.select-chat(idx); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Right: Selected chat detail
+        Card {
+            horizontal-stretch: 2;
+
+            ScrollView {
+                VerticalLayout {
+                    padding: Theme.space-md;
+                    spacing: Theme.space-md;
+                    alignment: start;
+
+                    VerticalLayout {
+                        spacing: 4px * Theme.scale;
+                        HorizontalLayout {
+                            spacing: Theme.space-sm;
+                            if root.detail-has-color: Rectangle {
+                                width: 10px * Theme.scale;
+                                height: 10px * Theme.scale;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 5px * Theme.scale;
+                                background: root.detail-series-color;
+                            }
+                            Text {
+                                text: root.detail-title;
+                                font-size: Theme.font-lg;
+                                font-weight: 700;
+                                color: Theme.text-primary;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            if root.detail-is-live: LiveBadge {
+                                activity: root.detail-activity;
+                            }
+                        }
+                        Text {
+                            text: root.detail-subtitle;
+                            font-size: Theme.font-xs;
+                            color: Theme.text-muted;
+                            overflow: elide;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.space-sm;
+                        MetricCard {
+                            horizontal-stretch: 1;
+                            title: "TOKENS";
+                            value: root.detail-tokens;
+                            subtitle: root.detail-tokens-note;
+                        }
+                        MetricCard {
+                            horizontal-stretch: 1;
+                            title: "API VALUE";
+                            value: root.detail-usd;
+                            subtitle: root.detail-messages + " messages";
+                        }
+                    }
+
+                    MetricCard {
+                        title: "CACHE HIT RATE";
+                        value: root.detail-cache;
+                        subtitle: root.detail-cache-note;
+                    }
+
+                    Text {
+                        text: "Model Breakdown";
+                        font-size: Theme.font-sm;
+                        font-weight: 600;
+                        color: Theme.text-primary;
+                    }
+
+                    for m in root.detail-models: VerticalLayout {
+                        spacing: 4px * Theme.scale;
+
+                        HorizontalLayout {
+                            spacing: Theme.space-xs;
+                            Text {
+                                text: m.model;
+                                font-size: Theme.font-sm;
+                                font-weight: 500;
+                                color: Theme.text-primary;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: m.tokens;
+                                font-size: Theme.font-xs;
+                                color: Theme.text-secondary;
+                            }
+                            Text {
+                                text: m.usd;
+                                font-size: Theme.font-xs;
+                                font-weight: 600;
+                                color: Theme.accent-strong;
+                            }
+                        }
+
+                        ProgressBar {
+                            progress: m.share;
+                            fill-color: Theme.accent;
+                        }
+
+                        Text {
+                            text: m.breakdown;
+                            font-size: Theme.font-xs;
+                            color: Theme.text-muted;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

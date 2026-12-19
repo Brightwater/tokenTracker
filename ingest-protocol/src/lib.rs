@@ -4,6 +4,62 @@ use std::collections::HashSet;
 pub mod dashboard;
 
 pub const MAX_BATCH: usize = 64;
+/// Milliseconds in one hour.
+pub const HOUR_MS: i64 = 3_600_000;
+/// Milliseconds in one 24-hour day.
+pub const DAY_MS: i64 = 24 * HOUR_MS;
+/// Shared recency window (5 minutes) for live chat activity across collector, aggregator, and UI.
+pub const ACTIVE_CHAT_WINDOW_MS: i64 = 5 * 60 * 1000;
+/// Tolerance for minor provider clock jitter in quota window reset timestamps.
+pub const RESET_JITTER_MS: i64 = 60_000;
+
+/// Canonical lowercase provider name for Antigravity quota pools.
+pub const ANTIGRAVITY_PROVIDER: &str = "antigravity";
+/// Canonical Antigravity sub-pool slug for Gemini models.
+pub const ANTIGRAVITY_GEMINI_GROUP: &str = "gemini-models";
+/// Canonical Antigravity sub-pool slug for Claude and GPT models.
+pub const ANTIGRAVITY_CLAUDE_GPT_GROUP: &str = "claude-and-gpt-models";
+
+/// Returns true when the chat client harness belongs to Antigravity rather than a standalone CLI.
+pub fn is_antigravity_client(client: &str) -> bool {
+    matches!(
+        client.to_ascii_lowercase().as_str(),
+        "antigravity" | "antigravity-cli" | "antigravity-extension"
+    )
+}
+
+/// Maps an Antigravity chat model to its quota pool slug, or `None` when the model family is unknown.
+pub fn antigravity_model_group(model: &str, model_provider: Option<&str>) -> Option<&'static str> {
+    let model_lower = model.to_ascii_lowercase();
+    let provider_lower = model_provider.unwrap_or_default().to_ascii_lowercase();
+
+    if model_lower.starts_with("gemini") || provider_lower == "google" {
+        Some(ANTIGRAVITY_GEMINI_GROUP)
+    } else if model_lower.starts_with("claude")
+        || model_lower.starts_with("gpt")
+        || matches!(provider_lower.as_str(), "anthropic" | "openai")
+    {
+        Some(ANTIGRAVITY_CLAUDE_GPT_GROUP)
+    } else {
+        None
+    }
+}
+
+/// Matches a standalone chat client harness to a lowercase subscription quota provider name.
+pub fn client_matches_provider(client: &str, provider_lower: &str) -> bool {
+    let client_lower = client.to_ascii_lowercase();
+    if client_lower == provider_lower {
+        return true;
+    }
+    matches!(
+        (provider_lower, client_lower.as_str()),
+        ("anthropic", "claude" | "claude-code")
+            | ("claude", "claude-code")
+            | ("openai", "codex")
+            | ("google", "gemini" | "gemini-cli")
+            | ("gemini", "gemini-cli")
+    )
+}
 
 #[derive(Deserialize, Serialize)]
 pub struct Batch {

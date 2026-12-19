@@ -1,0 +1,232 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { TrendPoint, UsageTrendChart } from "charts.slint";
+import {
+    ActivityHeatmapCard,
+    Card,
+    HeatmapCell,
+    LiveBadge,
+    MetricCard,
+    ModelShareList,
+    ModelShareRow,
+    SparkBar,
+} from "components.slint";
+
+export struct RecentChatRow {
+    title: string,
+    meta: string,
+    last-active: string,
+    activity: string,
+    is-live: bool,
+    tokens: string,
+    usd: string,
+    chat-index: int,
+}
+
+export component OverviewView inherits ScrollView {
+    in property <string> period-label: "Last 7 days";
+
+    in property <string> activity-value: "0 chats";
+    in property <string> activity-suffix: "";
+    in property <string> activity-subtitle: "Idle · No chats recorded yet";
+    in property <string> activity-badge: "";
+    in property <int> activity-chat-index: -1;
+
+    in property <string> total-tokens: "0";
+    in property <string> token-breakdown: "In 0 · Out 0 · Cached 0";
+    in property <[SparkBar]> token-sparkline: [];
+
+    in property <string> top-sub-title: "CURRENT SUBSCRIPTION";
+    in property <string> top-sub-value: "—";
+    in property <string> top-sub-value-suffix: "";
+    in property <string> top-sub-subtitle: "Waiting for quota data";
+    in property <string> top-sub-badge: "";
+    in property <bool> top-sub-warn: false;
+    in property <float> top-sub-progress: -1.0;
+
+    in property <string> cache-rate: "—";
+    in property <string> cache-subtitle: "0 cached · 0 fresh input";
+
+    in property <image> trend-image;
+    in property <[TrendPoint]> trend-points: [];
+    in property <[string]> trend-y-ticks: [];
+    in property <bool> chart-show-usd: false;
+    in property <[ModelShareRow]> top-models: [];
+    in property <[HeatmapCell]> heatmap: [];
+    in property <[RecentChatRow]> recent-chats: [];
+
+    callback open-chat(int);
+    callback open-chats();
+    callback open-subscriptions();
+    callback toggle-chart-mode(bool);
+    callback chart-resized(int, int);
+
+    VerticalLayout {
+        padding: Theme.space-lg;
+        spacing: Theme.space-md;
+
+        // Top KPI Row
+        HorizontalLayout {
+            spacing: Theme.space-md;
+
+            MetricCard {
+                horizontal-stretch: 1;
+                interactive: true;
+                title: "CURRENT ACTIVITY";
+                value: root.activity-value;
+                value-suffix: root.activity-suffix;
+                subtitle: root.activity-subtitle;
+                badge: root.activity-badge;
+                clicked => {
+                    if root.activity-chat-index >= 0 {
+                        root.open-chat(root.activity-chat-index);
+                    } else {
+                        root.open-chats();
+                    }
+                }
+            }
+
+            MetricCard {
+                horizontal-stretch: 1;
+                title: "TOKENS · " + root.period-label;
+                value: root.total-tokens;
+                subtitle: root.token-breakdown;
+                sparkline: root.token-sparkline;
+            }
+
+            MetricCard {
+                horizontal-stretch: 1;
+                interactive: true;
+                title: root.top-sub-title;
+                value: root.top-sub-value;
+                value-suffix: root.top-sub-value-suffix;
+                subtitle: root.top-sub-subtitle;
+                badge: root.top-sub-badge;
+                badge-warn: root.top-sub-warn;
+                progress: root.top-sub-progress;
+                clicked => { root.open-subscriptions(); }
+            }
+
+            MetricCard {
+                horizontal-stretch: 1;
+                title: "CACHE EFFICIENCY";
+                value: root.cache-rate;
+                subtitle: root.cache-subtitle;
+            }
+        }
+
+        // Main Chart + Top Models Split
+        HorizontalLayout {
+            spacing: Theme.space-md;
+
+            UsageTrendChart {
+                horizontal-stretch: 2;
+                title: "Usage Trend";
+                subtitle: root.period-label + " · hover chart for details";
+                chart-image: root.trend-image;
+                points: root.trend-points;
+                y-ticks: root.trend-y-ticks;
+                show-usd: root.chart-show-usd;
+                toggle-mode(usd) => { root.toggle-chart-mode(usd); }
+                chart-resized(w, h) => { root.chart-resized(w, h); }
+            }
+
+            ModelShareList {
+                horizontal-stretch: 1;
+                title: "Top Models";
+                rows: root.top-models;
+            }
+        }
+
+        // 30-Day Activity Heatmap
+        ActivityHeatmapCard {
+            title: "30-Day Activity Pulse";
+            cells: root.heatmap;
+        }
+
+        // Most Recently Used Chats
+        Card {
+            VerticalLayout {
+                padding: Theme.space-md;
+                spacing: Theme.space-sm;
+
+                Text {
+                    text: "Recently Active Chats";
+                    font-size: Theme.font-md;
+                    font-weight: 600;
+                    color: Theme.text-primary;
+                }
+
+                if root.recent-chats.length == 0: Text {
+                    text: "No chats recorded yet";
+                    font-size: Theme.font-sm;
+                    color: Theme.text-muted;
+                }
+
+                for row in root.recent-chats: Rectangle {
+                    height: 44px * Theme.scale;
+                    border-radius: Theme.radius-sm;
+                    background: row-touch.has-hover ? Theme.bg-hover : transparent;
+
+                    HorizontalLayout {
+                        padding-left: Theme.space-sm;
+                        padding-right: Theme.space-sm;
+                        spacing: Theme.space-md;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 2px * Theme.scale;
+                            Text {
+                                text: row.title;
+                                font-size: Theme.font-sm;
+                                font-weight: 500;
+                                color: Theme.text-primary;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: row.meta;
+                                font-size: Theme.font-xs;
+                                color: Theme.text-muted;
+                                overflow: elide;
+                            }
+                        }
+
+                        if row.is-live: LiveBadge {
+                            y: (parent.height - self.height) / 2;
+                            activity: row.activity;
+                        }
+
+                        Text {
+                            text: row.last-active;
+                            font-size: Theme.font-xs;
+                            color: Theme.text-secondary;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            text: row.tokens;
+                            font-size: Theme.font-sm;
+                            font-weight: 500;
+                            color: Theme.text-primary;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            text: row.usd;
+                            font-size: Theme.font-sm;
+                            font-weight: 600;
+                            color: Theme.accent-strong;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    row-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-chat(row.chat-index); }
+                    }
+                }
+            }
+        }
+    }
+}

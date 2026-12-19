@@ -14,15 +14,15 @@ I want to see which coding chats use the most tokens and how much of my subscrip
 
 ## What works today
 
-- The [collector probe](collector-probe/src/main.rs) prints JSON on demand. `chats` and `daily` use the Tokscale Rust library directly. We saw sessions from Codex, Antigravity CLI (`agy`), OpenCode, and Gemini on the VM. A Codex chat kept the same session ID across a model switch. Tokscale flags incomplete pricing, so some API-equivalent cost totals are estimates.
+- The [collector](tokenTracker-collector/src/main.rs) prints JSON on demand. `chats` and `daily` use the Tokscale Rust library directly. We saw sessions from Codex, Antigravity CLI (`agy`), OpenCode, and Gemini on the VM. A Codex chat kept the same session ID across a model switch. Tokscale flags incomplete pricing, so some API-equivalent cost totals are estimates.
 - The manual `quota` probe asks the optional native Tokscale CLI for current account limits using `tokscale usage --json`.
-- The collector also runs as a [background process](collector-probe/src/service.rs). It uploads changed chat/model totals and completed daily summaries from Tokscale. It sends usage metadata and keeps prompts and transcripts on the source machine.
-- The [aggregator](aggregator/src/main.rs) stores uploads under `/v2/collectors/{id}` and serves desktop snapshots at `GET /v1/dashboard`. A conditional request can check for changes without rebuilding the snapshot.
-- The [Slint desktop dashboard](ui-demo/README.md) shows live chat and model totals, API value, historical token growth, and account quota windows. Set the aggregator address and port under **Connection**. The priority platforms are CachyOS on Wayland and Windows 11 on ARM64.
+- The collector also runs as a [background process](tokenTracker-collector/src/service.rs). It uploads changed chat/model totals and completed daily summaries from Tokscale. It sends usage metadata and keeps prompts and transcripts on the source machine.
+- The [aggregator](tokenTracker-aggregator/src/main.rs) stores uploads under `/v2/collectors/{id}` and serves desktop snapshots at `GET /v1/dashboard`. A conditional request can check for changes without rebuilding the snapshot.
+- The [Slint desktop dashboard](tokenTracker-app/README.md) shows live chat and model totals, API value, historical token growth, and account quota windows. Set the aggregator address and port under **Connection**. The priority platforms are CachyOS on Wayland and Windows 11 on ARM64.
 
 ## Run the aggregator
 
-From the repository root, run `cd aggregator`, copy [.env.example](aggregator/.env.example) to `.env` (`cp .env.example .env`), and run `cargo run --locked`. In another terminal on the same machine, run `curl http://127.0.0.1:8787/health`. On Linux, Ctrl+C or SIGTERM starts a graceful shutdown.
+From the repository root, run `cd tokenTracker-aggregator`, copy [.env.example](tokenTracker-aggregator/.env.example) to `.env` (`cp .env.example .env`), and run `cargo run --locked`. In another terminal on the same machine, run `curl http://127.0.0.1:8787/health`. On Linux, Ctrl+C or SIGTERM starts a graceful shutdown.
 
 The service reads `.env` from its working directory and requires `TOKEN_TRACKER_BIND_ADDRESS`, `TOKEN_TRACKER_PORT` (or combined `TOKEN_TRACKER_LISTEN`), and `TOKEN_TRACKER_DATABASE_PATH`. A relative database path resolves from that same directory. Exported environment variables override their matching file entries.
 
@@ -33,7 +33,7 @@ HTTP handlers await a shared SQLx pool. Each ingestion batch acquires a SQLite w
 From the repository root, start the collector in a second terminal. The default aggregator URL is `http://127.0.0.1:8787`. Set `TOKEN_TRACKER_AGGREGATOR_URL` when the service lives on another machine.
 
 ```sh
-cargo run --locked --manifest-path collector-probe/Cargo.toml -- run
+cargo run --locked --manifest-path tokenTracker-collector/Cargo.toml -- run
 ```
 
 Use `sync` for one poll and upload. The collector uses the OS hostname as its ID. Set `TOKEN_TRACKER_COLLECTOR_ID` for machines with duplicate names, separate user profiles, or to keep an existing identity after renaming a machine.
@@ -56,7 +56,7 @@ For overlapping chats, split the observed account increase in proportion to each
 
 [View the proposed architecture diagram](architecture.md)
 
-[View the aggregator data model](aggregator/data-model.md)
+[View the aggregator data model](tokenTracker-aggregator/data-model.md)
 
 Each coding machine should push usage metadata to the aggregator. The desktop app should query stored history even when collectors are offline. Prompts, transcripts, code, and provider credentials should stay on the machine where the CLI runs.
 
@@ -68,7 +68,7 @@ For cumulative chat totals, a change from 10,000 to 12,000 adds 2,000 tokens to 
 
 ## Rust development
 
-The aggregator keeps startup in `main.rs` with flat sibling modules for [configuration](aggregator/src/config.rs), [database setup](aggregator/src/database.rs), and [routing](aggregator/src/routes.rs). Integration tests live in [aggregator/tests](aggregator/tests/). Follow [AGENTS.md](AGENTS.md) for readability and review conventions.
+The aggregator keeps startup in `main.rs` with flat sibling modules for [configuration](tokenTracker-aggregator/src/config.rs), [database setup](tokenTracker-aggregator/src/database/mod.rs), and [routing](tokenTracker-aggregator/src/routes.rs). Integration tests live in [tokenTracker-aggregator/tests](tokenTracker-aggregator/tests/). Follow [AGENTS.md](AGENTS.md) for readability and review conventions.
 
 The collector follows Tokscale’s default Git branch. Its lockfile records the revision used in a build. To pick up parser updates manually, run `cargo update -p tokscale-core`, run the Rust checks, and rebuild the collector.
 
@@ -78,18 +78,25 @@ Run `bash scripts/check-rust.sh` from the repository root to check formatting, C
 
 ### Provider data sources
 - **Token counts & daily rollups:** `tokscale-core` parses per-chat totals, completed daily rollups, and client scan roots across all supported clients.
-- **Chat titles (`collector-probe/src/titles/`):**
+- **Chat titles (`tokenTracker-collector/src/titles/`):**
   - **Antigravity (CLI & IDE):** reads sibling `annotations/<session_id>.pbtxt` (`title:"..."`, covering both auto-generated and renamed sidebar titles), falling back to the first `USER_INPUT` in `transcript.jsonl`.
   - **Codex CLI:** reads `~/.codex/session_index.jsonl` (`thread_name` from `/rename`), falling back to the first `user_message` in `rollout-*.jsonl`.
   - **Claude Code:** reads the tail of `<session_id>.jsonl` for `custom-title` (`/rename`) or `summary`, falling back to the first non-command `user` prompt.
-- **Quota polling (`collector-probe/src/quota.rs`):** Codex and Claude poll their OAuth usage endpoints directly; Antigravity reads the cache written by `collector-probe agy-statusline` (`agy-quota.json`). Antigravity IDE tokens and titles work automatically, but IDE-only usage without an open CLI session does not refresh Antigravity quota percentages.
+- **Quota polling (`tokenTracker-collector/src/quota.rs`):** Codex and Claude poll their OAuth usage endpoints directly; Antigravity reads the cache written by `tokenTracker-collector agy-statusline` (`agy-quota.json`). Antigravity IDE tokens and titles work automatically, but IDE-only usage without an open CLI session does not refresh Antigravity quota percentages.
 
 ### Cross-platform notes
-- **Linux:** `collector-probe` spawns `scan-worker` via `/proc/self/exe` so replacing the binary on disk does not break scans before restarting the daemon.
+- **Linux:** `tokenTracker-collector` spawns `scan-worker` via `/proc/self/exe` so replacing the binary on disk does not break scans before restarting the daemon.
 - **Windows:** All crates compile cross-platform, and `scan-worker` uses `CREATE_NO_WINDOW` (`0x08000000`) to avoid flashing a console window. Native Windows service / Task Scheduler scripts are not included yet.
 - **macOS (deferred):** Compiles cross-platform, but Claude Code OAuth credentials on macOS live in Keychain rather than `~/.claude/.credentials.json`, and `launchd` templates are not included yet.
 
+### Deployment & bundled components
+- **`tokenTracker-app` (desktop UI):** Bundles both the local collector and an optional local aggregator (`127.0.0.1:8787`, SQLite in the user's local app data directory). Both are independently toggleable in **Settings**, and both can optionally be installed as user-level OS background services (Linux systemd with `loginctl enable-linger` so they start at boot without login and survive SSH logout; Windows Task Scheduler logon tasks without admin privileges).
+- **Upgrade safety for remote/Docker users:** The bundled local aggregator defaults to **Off** (`local_aggregator=false` when absent from `ui-settings`) and never overwrites a saved remote `server-url`. Upgrading `tokenTracker-app` will not start a local aggregator or disrupt existing remote/Docker aggregator configurations.
+- **`tokenTracker-collector` (standalone CLI):** Lightweight headless binary for VMs, servers, or CLI-only machines. Run `tokenTracker-collector setup` for an interactive wizard that explains every file/command before configuring the aggregator URL, background service, and Antigravity CLI `statusLine` hook.
+- **`tokenTracker-aggregator` (standalone server):** Always-on server binary for multi-machine setups (and planned Docker container deployment).
+
 ### Backlog
+- Docker image / `docker-compose.yml` for always-on `tokenTracker-aggregator` deployment.
 - Chats page search box and client filter (`All / Antigravity / Codex / Claude`).
 - Optional monthly plan cost per subscription to display `Est. Value / Plan Cost` ROI.
 - Hourly rollup option for Pearson `r` on subscription value estimates to smooth sub-minute poll jitter.

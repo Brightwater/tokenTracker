@@ -1,0 +1,117 @@
+name: Release
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            os: ubuntu-latest
+            rust_target: x86_64-unknown-linux-gnu
+          - target: windows-x86_64
+            os: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+          - target: windows-arm64
+            os: windows-latest
+            rust_target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev pkg-config
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build release binaries
+        run: cargo build --release --locked --workspace --target ${{ matrix.rust_target }}
+
+      - name: Stage Linux binaries
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p dist
+          out="target/${{ matrix.rust_target }}/release"
+          for bin in tokenTracker-aggregator tokenTracker-collector tokenTracker-app; do
+            cp "$out/$bin" "dist/${bin}-${{ matrix.target }}"
+          done
+
+      - name: Stage Windows binaries
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $out = "target\${{ matrix.rust_target }}\release"
+          foreach ($bin in @("tokenTracker-aggregator", "tokenTracker-collector", "tokenTracker-app")) {
+            Copy-Item "$out\$bin.exe" "dist\$bin-${{ matrix.target }}.exe"
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: token-tracker-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Tag & Publish GitHub Release
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute next semantic version tag
+        id: version
+        run: |
+          latest=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)
+          if [ -z "$latest" ]; then
+            next="v0.1.1"
+          else
+            ver="${latest#v}"
+            IFS='.' read -r major minor patch <<< "$ver"
+            next="v${major}.${minor}.$((patch + 1))"
+          fi
+          echo "tag=$next" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ steps.version.outputs.tag }}
+          make_latest: true
+          generate_release_notes: true
+          body: |
+            > **Note:** `tokenTracker-app` bundles both the local collector and an optional local aggregator (both toggleable in **Settings**; local aggregator is off by default so remote/Docker setups stay untouched on upgrade). Use standalone `tokenTracker-collector` (`tokenTracker-collector setup`) for headless VMs/servers, and standalone `tokenTracker-aggregator` for always-on multi-machine servers.
+          files: artifacts/*

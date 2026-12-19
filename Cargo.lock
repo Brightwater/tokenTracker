@@ -685,25 +685,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "collector-probe"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "dirs",
- "hostname",
- "notify",
- "reqwest",
- "serde",
- "serde_json",
- "tempfile",
- "token-tracker-protocol",
- "tokio",
- "tokscale-core",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "color_quant"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5344,7 +5325,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
-name = "token-tracker-aggregator"
+name = "token-tracker-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "tokenTracker-aggregator"
 version = "0.1.0"
 dependencies = [
  "axum",
@@ -5361,7 +5349,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "token-tracker-demo"
+name = "tokenTracker-app"
 version = "0.1.0"
 dependencies = [
  "chrono",
@@ -5372,13 +5360,27 @@ dependencies = [
  "tempfile",
  "tiny-skia 0.12.0",
  "token-tracker-protocol",
+ "tokenTracker-aggregator",
+ "tokenTracker-collector",
 ]
 
 [[package]]
-name = "token-tracker-protocol"
+name = "tokenTracker-collector"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "dirs",
+ "hostname",
+ "notify",
+ "reqwest",
  "serde",
+ "serde_json",
+ "tempfile",
+ "token-tracker-protocol",
+ "tokio",
+ "tokscale-core",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

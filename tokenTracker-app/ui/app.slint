@@ -1,0 +1,569 @@
+import { Theme } from "theme.slint";
+import {
+    ChatBurnBucket,
+    ChatLegendItem,
+    DualLinePoint,
+    TrendPoint,
+} from "charts.slint";
+import {
+    HeatmapCell,
+    ModelShareRow,
+    PillButton,
+    SparkBar,
+    StatusPill,
+} from "components.slint";
+import { OverviewView, RecentChatRow } from "overview.slint";
+import {
+    SubscriptionsView,
+    SubscriptionTab,
+    SubscriptionWindowCard,
+} from "subscriptions.slint";
+import { ChatListRow, ChatModelDetail, ChatsView } from "chats.slint";
+import { CollectorRow, SettingsView } from "settings.slint";
+
+export {
+    Theme,
+    TrendPoint,
+    DualLinePoint,
+    ChatLegendItem,
+    ChatBurnBucket,
+    SparkBar,
+    ModelShareRow,
+    HeatmapCell,
+    RecentChatRow,
+    SubscriptionTab,
+    SubscriptionWindowCard,
+    ChatListRow,
+    ChatModelDetail,
+    CollectorRow,
+}
+
+component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <string> badge: "";
+    in property <bool> active: false;
+    callback clicked;
+
+    height: 36px * Theme.scale;
+    border-radius: Theme.radius-sm;
+    background: active ? Theme.bg-selected : (touch.has-hover ? Theme.bg-hover : transparent);
+
+    HorizontalLayout {
+        padding-left: Theme.space-md;
+        padding-right: Theme.space-sm;
+        spacing: Theme.space-sm;
+
+        Rectangle {
+            width: 3px * Theme.scale;
+            height: 16px * Theme.scale;
+            y: (parent.height - self.height) / 2;
+            border-radius: 2px;
+            background: root.active ? Theme.accent : transparent;
+        }
+
+        Text {
+            text: root.label;
+            font-size: Theme.font-sm;
+            font-weight: root.active ? 600 : 500;
+            color: root.active ? Theme.text-primary : Theme.text-secondary;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+
+        if root.badge != "": Text {
+            text: root.badge;
+            font-size: Theme.font-xs;
+            color: Theme.text-muted;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Token Tracker";
+    icon: @image-url("../assets/icon.png");
+    preferred-width: 1240px;
+    preferred-height: 820px;
+    min-width: 900px;
+    min-height: 600px;
+    background: Theme.bg-canvas;
+
+    // Navigation & Global State
+    in-out property <int> active-page: 0; // 0 = Overview, 1 = Subscriptions, 2 = Chats, 3 = Settings
+    in-out property <int> time-range: 1; // 0 = 24H, 1 = 7D, 2 = 30D, 3 = All
+    in property <bool> online: false;
+    in property <string> status: "Connecting";
+    in property <string> source: "";
+    in property <string> collectors-summary: "0/0 online";
+    in property <string> nav-sub-count: "";
+    in property <string> nav-chat-count: "";
+
+    // Overview properties
+    in property <string> ov-period-label: "7D";
+    in property <string> ov-activity-value: "0 chats";
+    in property <string> ov-activity-suffix: "";
+    in property <string> ov-activity-subtitle: "";
+    in property <string> ov-activity-badge: "";
+    in property <int> ov-activity-chat-index: -1;
+    in property <string> ov-total-tokens: "0";
+    in property <string> ov-token-breakdown: "";
+    in property <[SparkBar]> ov-token-sparkline: [];
+    in property <string> ov-top-sub-title: "CURRENT SUBSCRIPTION";
+    in property <string> ov-top-sub-value: "—";
+    in property <string> ov-top-sub-value-suffix: "";
+    in property <string> ov-top-sub-subtitle: "";
+    in property <string> ov-top-sub-badge: "";
+    in property <bool> ov-top-sub-warn: false;
+    in property <float> ov-top-sub-progress: -1.0;
+    in property <string> ov-cache-rate: "—";
+    in property <string> ov-cache-subtitle: "";
+    in property <image> ov-trend-image;
+    in property <[TrendPoint]> ov-trend-points: [];
+    in property <[string]> ov-trend-y-ticks: [];
+    in property <bool> ov-chart-show-usd: false;
+    in property <[ModelShareRow]> ov-top-models: [];
+    in property <[HeatmapCell]> ov-heatmap: [];
+    in property <[RecentChatRow]> ov-recent-chats: [];
+
+    // Subscriptions properties
+    in property <[SubscriptionTab]> sub-tabs: [];
+    in property <int> sub-selected-tab: 0;
+    in property <string> sub-title: "No subscriptions tracked";
+    in property <string> sub-subtitle: "";
+    in property <string> sub-est-monthly: "—";
+    in property <string> sub-est-monthly-note: "";
+    in property <string> sub-est-monthly-badge: "";
+    in property <bool> sub-est-monthly-warn: false;
+    in property <string> sub-observed-value: "$0.00";
+    in property <string> sub-observed-note: "";
+    in property <string> sub-tokens: "0";
+    in property <string> sub-tokens-note: "";
+    in property <string> sub-cache-rate: "—";
+    in property <string> sub-cache-note: "";
+    in property <[SubscriptionWindowCard]> sub-windows: [];
+    in property <int> sub-range: 1;
+    in property <string> sub-quota-primary-label: "";
+    in property <string> sub-quota-secondary-label: "";
+    in property <string> sub-burn-subtitle: "";
+    in property <image> sub-burn-image;
+    in property <[DualLinePoint]> sub-burn-points: [];
+    in property <[string]> sub-burn-y-ticks: [];
+    in property <string> sub-cum-subtitle: "";
+    in property <image> sub-cum-image;
+    in property <[DualLinePoint]> sub-cum-points: [];
+    in property <[string]> sub-cum-y-ticks: [];
+    in property <string> sub-trend-subtitle: "";
+    in property <image> sub-trend-image;
+    in property <[TrendPoint]> sub-trend-points: [];
+    in property <[string]> sub-trend-y-ticks: [];
+    in property <bool> sub-chart-show-usd: false;
+    in property <[ModelShareRow]> sub-models: [];
+
+    // Chats properties
+    in property <[ChatListRow]> chat-rows: [];
+    in property <int> chat-selected-index: 0;
+    in property <int> chat-sort-mode: 0;
+    in property <int> chat-chart-range: 1;
+    in property <string> chat-chart-subtitle: "";
+    in property <[ChatLegendItem]> chat-chart-legend: [];
+    in property <image> chat-chart-image;
+    in property <[ChatBurnBucket]> chat-chart-points: [];
+    in property <[string]> chat-chart-y-ticks: [];
+    in property <string> chat-detail-title: "Select a chat";
+    in property <string> chat-detail-subtitle: "";
+    in property <bool> chat-detail-has-color: false;
+    in property <color> chat-detail-series-color: transparent;
+    in property <bool> chat-detail-is-live: false;
+    in property <string> chat-detail-activity: "";
+    in property <string> chat-detail-tokens: "0";
+    in property <string> chat-detail-tokens-note: "";
+    in property <string> chat-detail-usd: "—";
+    in property <string> chat-detail-cache: "—";
+    in property <string> chat-detail-cache-note: "";
+    in property <string> chat-detail-messages: "0";
+    in property <[ChatModelDetail]> chat-detail-models: [];
+
+    // Settings properties
+    in-out property <string> saved-host: "";
+    in-out property <string> saved-port: "";
+    in property <string> settings-error: "";
+    in property <string> settings-notice: "";
+    in property <[CollectorRow]> collector-rows: [];
+    in property <int> default-range: 1;
+    in property <string> local-bundled-note: "";
+    in property <bool> local-collector-enabled: false;
+    in property <string> local-collector-status: "Off";
+    in property <bool> local-collector-ok: false;
+    in property <string> local-service-status: "Not installed";
+    in property <bool> local-service-ok: false;
+    in property <bool> local-service-installed: false;
+    in property <bool> local-service-supported: true;
+    in property <string> local-service-plan: "";
+    in property <bool> local-aggregator-enabled: false;
+    in property <string> local-aggregator-status: "Off";
+    in property <bool> local-aggregator-ok: false;
+    in property <string> local-agg-service-status: "Not installed";
+    in property <bool> local-agg-service-ok: false;
+    in property <bool> local-agg-service-installed: false;
+    in property <string> local-agg-service-plan: "";
+    in property <string> local-agy-status: "Not configured";
+    in property <bool> local-agy-ok: false;
+    in property <bool> local-agy-configured: false;
+    in property <string> local-agy-warning: "";
+    in property <string> local-agy-plan: "";
+    in property <string> local-setup-notice: "";
+    in property <string> local-setup-error: "";
+
+    // Callbacks
+    callback select-page(int);
+    callback select-range(int);
+    callback toggle-chart-mode(bool);
+    callback chart-resized(int, int);
+    callback select-subscription(int);
+    callback select-sub-range(int);
+    callback toggle-sub-chart-mode(bool);
+    callback sub-quota-chart-resized(int, int);
+    callback sub-trend-chart-resized(int, int);
+    callback select-chat(int);
+    callback open-chat-from-overview(int);
+    callback set-chat-sort(int);
+    callback select-chat-range(int);
+    callback chat-chart-resized(int, int);
+    callback connect(string, string);
+    callback set-theme(int);
+    callback set-scale(float);
+    callback set-default-range(int);
+    callback set-local-collector(bool);
+    callback install-local-service();
+    callback uninstall-local-service();
+    callback set-local-aggregator(bool);
+    callback install-local-agg-service();
+    callback uninstall-local-agg-service();
+    callback configure-agy-statusline();
+    callback remove-agy-statusline();
+
+    HorizontalLayout {
+        // Slim Sidebar
+        Rectangle {
+            width: Theme.sidebar-w;
+            background: Theme.bg-sidebar;
+
+            VerticalLayout {
+                padding: Theme.space-md;
+                spacing: Theme.space-sm;
+
+                // Brand header
+                HorizontalLayout {
+                    spacing: Theme.space-sm;
+                    padding-bottom: Theme.space-md;
+
+                    Image {
+                        width: 26px * Theme.scale;
+                        height: 26px * Theme.scale;
+                        source: @image-url("../assets/icon.png");
+                        image-fit: contain;
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        Text {
+                            text: "Token Tracker";
+                            font-size: Theme.font-md;
+                            font-weight: 700;
+                            color: Theme.text-primary;
+                        }
+                    }
+                }
+
+                // Navigation items
+                NavItem {
+                    label: "Overview";
+                    active: root.active-page == 0;
+                    clicked => { root.select-page(0); }
+                }
+                NavItem {
+                    label: "Subscriptions";
+                    badge: root.nav-sub-count;
+                    active: root.active-page == 1;
+                    clicked => { root.select-page(1); }
+                }
+                NavItem {
+                    label: "Chats";
+                    badge: root.nav-chat-count;
+                    active: root.active-page == 2;
+                    clicked => { root.select-page(2); }
+                }
+                NavItem {
+                    label: "Settings";
+                    active: root.active-page == 3;
+                    clicked => { root.select-page(3); }
+                }
+
+                Rectangle { vertical-stretch: 1; background: transparent; }
+
+                // Quick theme switcher in sidebar footer
+                HorizontalLayout {
+                    spacing: 4px * Theme.scale;
+                    PillButton {
+                        horizontal-stretch: 1;
+                        label: "Light";
+                        active: Theme.mode == 0;
+                        clicked => { root.set-theme(0); }
+                    }
+                    PillButton {
+                        horizontal-stretch: 1;
+                        label: "Dark";
+                        active: Theme.mode == 1;
+                        clicked => { root.set-theme(1); }
+                    }
+                    PillButton {
+                        horizontal-stretch: 1;
+                        label: "OLED";
+                        active: Theme.mode == 2;
+                        clicked => { root.set-theme(2); }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.border; }
+
+                // Connection status footer
+                VerticalLayout {
+                    spacing: 4px * Theme.scale;
+                    HorizontalLayout {
+                        StatusPill {
+                            label: root.status;
+                            ok: root.online;
+                        }
+                    }
+                    Text {
+                        text: "Collectors: " + root.collectors-summary;
+                        font-size: Theme.font-xs;
+                        color: Theme.text-muted;
+                    }
+                }
+            }
+        }
+
+        // Divider between sidebar and main content
+        Rectangle { width: 1px; background: Theme.border; }
+
+        // Main Workspace
+        VerticalLayout {
+            horizontal-stretch: 1;
+
+            // Top Header Bar
+            Rectangle {
+                height: 54px * Theme.scale;
+                background: Theme.bg-canvas;
+
+                HorizontalLayout {
+                    padding-left: Theme.space-lg;
+                    padding-right: Theme.space-lg;
+                    spacing: Theme.space-md;
+
+                    Text {
+                        text: root.active-page == 0 ? "Overview"
+                            : root.active-page == 1 ? "Subscriptions"
+                            : root.active-page == 2 ? "Chats"
+                            : "Settings & System";
+                        font-size: Theme.font-lg;
+                        font-weight: 700;
+                        color: Theme.text-primary;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+
+                    if root.active-page == 0: VerticalLayout {
+                        alignment: center;
+
+                        HorizontalLayout {
+                            spacing: 4px * Theme.scale;
+
+                            PillButton {
+                                label: "24H";
+                                active: root.time-range == 0;
+                                clicked => { root.select-range(0); }
+                            }
+                            PillButton {
+                                label: "7D";
+                                active: root.time-range == 1;
+                                clicked => { root.select-range(1); }
+                            }
+                            PillButton {
+                                label: "30D";
+                                active: root.time-range == 2;
+                                clicked => { root.select-range(2); }
+                            }
+                            PillButton {
+                                label: "All";
+                                active: root.time-range == 3;
+                                clicked => { root.select-range(3); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.border; }
+
+            // Active Page Body
+            if root.active-page == 0: OverviewView {
+                vertical-stretch: 1;
+                period-label: root.ov-period-label;
+                activity-value: root.ov-activity-value;
+                activity-suffix: root.ov-activity-suffix;
+                activity-subtitle: root.ov-activity-subtitle;
+                activity-badge: root.ov-activity-badge;
+                activity-chat-index: root.ov-activity-chat-index;
+                total-tokens: root.ov-total-tokens;
+                token-breakdown: root.ov-token-breakdown;
+                token-sparkline: root.ov-token-sparkline;
+                top-sub-title: root.ov-top-sub-title;
+                top-sub-value: root.ov-top-sub-value;
+                top-sub-value-suffix: root.ov-top-sub-value-suffix;
+                top-sub-subtitle: root.ov-top-sub-subtitle;
+                top-sub-badge: root.ov-top-sub-badge;
+                top-sub-warn: root.ov-top-sub-warn;
+                top-sub-progress: root.ov-top-sub-progress;
+                cache-rate: root.ov-cache-rate;
+                cache-subtitle: root.ov-cache-subtitle;
+                trend-image: root.ov-trend-image;
+                trend-points: root.ov-trend-points;
+                trend-y-ticks: root.ov-trend-y-ticks;
+                chart-show-usd: root.ov-chart-show-usd;
+                top-models: root.ov-top-models;
+                heatmap: root.ov-heatmap;
+                recent-chats: root.ov-recent-chats;
+                open-chat(idx) => { root.open-chat-from-overview(idx); }
+                open-chats => { root.select-page(2); }
+                open-subscriptions => { root.select-page(1); }
+                toggle-chart-mode(usd) => { root.toggle-chart-mode(usd); }
+                chart-resized(w, h) => { root.chart-resized(w, h); }
+            }
+
+            if root.active-page == 1: SubscriptionsView {
+                vertical-stretch: 1;
+                tabs: root.sub-tabs;
+                selected-tab: root.sub-selected-tab;
+                selected-title: root.sub-title;
+                selected-subtitle: root.sub-subtitle;
+                est-monthly-value: root.sub-est-monthly;
+                est-monthly-note: root.sub-est-monthly-note;
+                est-monthly-badge: root.sub-est-monthly-badge;
+                est-monthly-warn: root.sub-est-monthly-warn;
+                observed-value: root.sub-observed-value;
+                observed-note: root.sub-observed-note;
+                sub-tokens: root.sub-tokens;
+                sub-tokens-note: root.sub-tokens-note;
+                sub-cache-rate: root.sub-cache-rate;
+                sub-cache-note: root.sub-cache-note;
+                windows: root.sub-windows;
+                sub-range: root.sub-range;
+                quota-primary-label: root.sub-quota-primary-label;
+                quota-secondary-label: root.sub-quota-secondary-label;
+                burn-subtitle: root.sub-burn-subtitle;
+                burn-image: root.sub-burn-image;
+                burn-points: root.sub-burn-points;
+                burn-y-ticks: root.sub-burn-y-ticks;
+                cum-subtitle: root.sub-cum-subtitle;
+                cum-image: root.sub-cum-image;
+                cum-points: root.sub-cum-points;
+                cum-y-ticks: root.sub-cum-y-ticks;
+                trend-subtitle: root.sub-trend-subtitle;
+                trend-image: root.sub-trend-image;
+                trend-points: root.sub-trend-points;
+                trend-y-ticks: root.sub-trend-y-ticks;
+                chart-show-usd: root.sub-chart-show-usd;
+                models: root.sub-models;
+                select-subscription(idx) => { root.select-subscription(idx); }
+                select-sub-range(r) => { root.select-sub-range(r); }
+                toggle-sub-chart-mode(usd) => { root.toggle-sub-chart-mode(usd); }
+                quota-chart-resized(w, h) => { root.sub-quota-chart-resized(w, h); }
+                trend-chart-resized(w, h) => { root.sub-trend-chart-resized(w, h); }
+            }
+
+            if root.active-page == 2: ChatsView {
+                vertical-stretch: 1;
+                chats: root.chat-rows;
+                selected-index: root.chat-selected-index;
+                sort-mode: root.chat-sort-mode;
+                chart-range: root.chat-chart-range;
+                chart-subtitle: root.chat-chart-subtitle;
+                chart-legend: root.chat-chart-legend;
+                chart-image: root.chat-chart-image;
+                chart-points: root.chat-chart-points;
+                chart-y-ticks: root.chat-chart-y-ticks;
+                detail-title: root.chat-detail-title;
+                detail-subtitle: root.chat-detail-subtitle;
+                detail-has-color: root.chat-detail-has-color;
+                detail-series-color: root.chat-detail-series-color;
+                detail-is-live: root.chat-detail-is-live;
+                detail-activity: root.chat-detail-activity;
+                detail-tokens: root.chat-detail-tokens;
+                detail-tokens-note: root.chat-detail-tokens-note;
+                detail-usd: root.chat-detail-usd;
+                detail-cache: root.chat-detail-cache;
+                detail-cache-note: root.chat-detail-cache-note;
+                detail-messages: root.chat-detail-messages;
+                detail-models: root.chat-detail-models;
+                select-chat(idx) => { root.select-chat(idx); }
+                set-sort(mode) => { root.set-chat-sort(mode); }
+                select-chart-range(r) => { root.select-chat-range(r); }
+                chart-resized(w, h) => { root.chat-chart-resized(w, h); }
+            }
+
+            if root.active-page == 3: SettingsView {
+                vertical-stretch: 1;
+                aggregator-online: root.online;
+                aggregator-status: root.status;
+                aggregator-url: root.source;
+                host-input <=> root.saved-host;
+                port-input <=> root.saved-port;
+                settings-error: root.settings-error;
+                settings-notice: root.settings-notice;
+                collectors: root.collector-rows;
+                default-range: root.default-range;
+                local-bundled-note: root.local-bundled-note;
+                local-collector-enabled: root.local-collector-enabled;
+                local-collector-status: root.local-collector-status;
+                local-collector-ok: root.local-collector-ok;
+                local-service-status: root.local-service-status;
+                local-service-ok: root.local-service-ok;
+                local-service-installed: root.local-service-installed;
+                local-service-supported: root.local-service-supported;
+                local-service-plan: root.local-service-plan;
+                local-aggregator-enabled: root.local-aggregator-enabled;
+                local-aggregator-status: root.local-aggregator-status;
+                local-aggregator-ok: root.local-aggregator-ok;
+                local-agg-service-status: root.local-agg-service-status;
+                local-agg-service-ok: root.local-agg-service-ok;
+                local-agg-service-installed: root.local-agg-service-installed;
+                local-agg-service-plan: root.local-agg-service-plan;
+                local-agy-status: root.local-agy-status;
+                local-agy-ok: root.local-agy-ok;
+                local-agy-configured: root.local-agy-configured;
+                local-agy-warning: root.local-agy-warning;
+                local-agy-plan: root.local-agy-plan;
+                local-setup-notice: root.local-setup-notice;
+                local-setup-error: root.local-setup-error;
+                save-endpoint(host, port) => { root.connect(host, port); }
+                set-theme(mode) => { root.set-theme(mode); }
+                set-scale(scale) => { root.set-scale(scale); }
+                set-default-range(range) => { root.set-default-range(range); }
+                set-local-collector(enabled) => { root.set-local-collector(enabled); }
+                install-local-service() => { root.install-local-service(); }
+                uninstall-local-service() => { root.uninstall-local-service(); }
+                set-local-aggregator(enabled) => { root.set-local-aggregator(enabled); }
+                install-local-agg-service() => { root.install-local-agg-service(); }
+                uninstall-local-agg-service() => { root.uninstall-local-agg-service(); }
+                configure-agy-statusline() => { root.configure-agy-statusline(); }
+                remove-agy-statusline() => { root.remove-agy-statusline(); }
+            }
+        }
+    }
+}

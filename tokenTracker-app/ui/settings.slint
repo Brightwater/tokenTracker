@@ -1,0 +1,826 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import {
+    Card,
+    PillButton,
+    StatusPill,
+} from "components.slint";
+
+component StyledInput inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder: "";
+
+    height: 34px * Theme.scale;
+    border-radius: Theme.radius-sm;
+    background: Theme.bg-input;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.border-accent : Theme.border;
+
+    HorizontalLayout {
+        padding-left: 10px * Theme.scale;
+        padding-right: 10px * Theme.scale;
+
+        input := TextInput {
+            text <=> root.text;
+            font-size: Theme.font-sm;
+            color: Theme.text-primary;
+            vertical-alignment: center;
+            single-line: true;
+        }
+    }
+
+    if root.text == "" && root.placeholder != "": Text {
+        x: 10px * Theme.scale;
+        text: root.placeholder;
+        font-size: Theme.font-sm;
+        color: Theme.text-muted;
+        vertical-alignment: center;
+    }
+}
+
+export struct CollectorRow {
+    id: string,
+    online: bool,
+    status-text: string,
+    last-seen: string,
+    chats-text: string,
+}
+
+export component SettingsView inherits ScrollView {
+    in property <bool> aggregator-online: false;
+    in property <string> aggregator-status: "Connecting";
+    in property <string> aggregator-url: "";
+    in-out property <string> host-input: "";
+    in-out property <string> port-input: "";
+    in property <string> settings-error: "";
+    in property <string> settings-notice: "";
+
+    in property <[CollectorRow]> collectors: [];
+    in property <int> default-range: 1;
+
+    // Local collector & system setup properties
+    in property <string> local-bundled-note: "";
+    in property <bool> local-collector-enabled: false;
+    in property <string> local-collector-status: "Off";
+    in property <bool> local-collector-ok: false;
+    in property <string> local-service-status: "Not installed";
+    in property <bool> local-service-ok: false;
+    in property <bool> local-service-installed: false;
+    in property <bool> local-service-supported: true;
+    in property <string> local-service-plan: "";
+    in property <bool> local-aggregator-enabled: false;
+    in property <string> local-aggregator-status: "Off";
+    in property <bool> local-aggregator-ok: false;
+    in property <string> local-agg-service-status: "Not installed";
+    in property <bool> local-agg-service-ok: false;
+    in property <bool> local-agg-service-installed: false;
+    in property <string> local-agg-service-plan: "";
+    in property <string> local-agy-status: "Not configured";
+    in property <bool> local-agy-ok: false;
+    in property <bool> local-agy-configured: false;
+    in property <string> local-agy-warning: "";
+    in property <string> local-agy-plan: "";
+    in property <string> local-setup-notice: "";
+    in property <string> local-setup-error: "";
+
+    property <bool> confirm-service-open: false;
+    property <bool> confirm-agg-service-open: false;
+    property <bool> confirm-agy-open: false;
+
+    callback save-endpoint(string, string);
+    callback set-theme(int);
+    callback set-scale(float);
+    callback set-default-range(int);
+    callback set-local-collector(bool);
+    callback install-local-service();
+    callback uninstall-local-service();
+    callback set-local-aggregator(bool);
+    callback install-local-agg-service();
+    callback uninstall-local-agg-service();
+    callback configure-agy-statusline();
+    callback remove-agy-statusline();
+
+    VerticalLayout {
+        padding: Theme.space-lg;
+        spacing: Theme.space-md;
+        alignment: start;
+
+        // System Status: Aggregator + Collectors
+        HorizontalLayout {
+            spacing: Theme.space-md;
+
+            // Aggregator Connection Card
+            Card {
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    padding: Theme.space-md;
+                    spacing: Theme.space-md;
+                    alignment: start;
+
+                    HorizontalLayout {
+                        Text {
+                            text: "Aggregator Server";
+                            font-size: Theme.font-md;
+                            font-weight: 600;
+                            color: Theme.text-primary;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+                        StatusPill {
+                            label: root.aggregator-status;
+                            ok: root.aggregator-online;
+                        }
+                    }
+
+                    Text {
+                        text: "Active endpoint: " + root.aggregator-url;
+                        font-size: Theme.font-xs;
+                        color: Theme.text-muted;
+                        overflow: elide;
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.space-sm;
+
+                        VerticalLayout {
+                            horizontal-stretch: 3;
+                            spacing: 4px * Theme.scale;
+                            Text {
+                                text: "Host / Address";
+                                font-size: Theme.font-xs;
+                                color: Theme.text-secondary;
+                            }
+                            StyledInput {
+                                text <=> root.host-input;
+                                placeholder: "http://192.168.1.3";
+                            }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px * Theme.scale;
+                            Text {
+                                text: "Port";
+                                font-size: Theme.font-xs;
+                                color: Theme.text-secondary;
+                            }
+                            StyledInput {
+                                text <=> root.port-input;
+                                placeholder: "8787";
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: Theme.space-sm;
+                        PillButton {
+                            label: "Save & Connect";
+                            active: true;
+                            clicked => { root.save-endpoint(root.host-input, root.port-input); }
+                        }
+                        if root.settings-error != "": Text {
+                            text: root.settings-error;
+                            font-size: Theme.font-xs;
+                            color: Theme.danger;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        if root.settings-error == "" && root.settings-notice != "": Text {
+                            text: root.settings-notice;
+                            font-size: Theme.font-xs;
+                            color: Theme.accent-strong;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+            }
+
+            // Collectors Health Card
+            Card {
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    padding: Theme.space-md;
+                    spacing: Theme.space-sm;
+                    alignment: start;
+
+                    HorizontalLayout {
+                        Text {
+                            text: "Collectors";
+                            font-size: Theme.font-md;
+                            font-weight: 600;
+                            color: Theme.text-primary;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.collectors.length + " registered";
+                            font-size: Theme.font-xs;
+                            color: Theme.text-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    if root.collectors.length == 0: Text {
+                        text: "No collectors have reported to this aggregator yet";
+                        font-size: Theme.font-sm;
+                        color: Theme.text-muted;
+                    }
+
+                    for c in root.collectors: Rectangle {
+                        height: 46px * Theme.scale;
+                        border-radius: Theme.radius-sm;
+                        background: Theme.bg-elevated;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        HorizontalLayout {
+                            padding-left: Theme.space-md;
+                            padding-right: Theme.space-md;
+                            spacing: Theme.space-sm;
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 2px * Theme.scale;
+                                Text {
+                                    text: c.id;
+                                    font-size: Theme.font-sm;
+                                    font-weight: 600;
+                                    color: Theme.text-primary;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: c.chats-text + " · Last seen " + c.last-seen;
+                                    font-size: Theme.font-xs;
+                                    color: Theme.text-muted;
+                                    overflow: elide;
+                                }
+                            }
+
+                            StatusPill {
+                                label: c.status-text;
+                                ok: c.online;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Local Collector & System Setup Card
+        Card {
+            VerticalLayout {
+                padding: Theme.space-md;
+                spacing: Theme.space-md;
+                alignment: start;
+
+                Text {
+                    text: "This Machine (Local Collector & Setup)";
+                    font-size: Theme.font-md;
+                    font-weight: 600;
+                    color: Theme.text-primary;
+                }
+
+                // Clear note that the UI bundles the collector
+                Rectangle {
+                    border-radius: Theme.radius-sm;
+                    background: Theme.bg-elevated;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    VerticalLayout {
+                        padding: Theme.space-sm;
+                        Text {
+                            text: root.local-bundled-note;
+                            font-size: Theme.font-xs;
+                            color: Theme.text-secondary;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                // Row 1: Optional in-app collector
+                HorizontalLayout {
+                    spacing: Theme.space-md;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px * Theme.scale;
+                        HorizontalLayout {
+                            spacing: Theme.space-sm;
+                            Text {
+                                text: "Built-in Collector (While App Is Open)";
+                                font-size: Theme.font-sm;
+                                font-weight: 500;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
+                            }
+                            StatusPill {
+                                label: root.local-collector-status;
+                                ok: root.local-collector-ok;
+                            }
+                        }
+                        Text {
+                            text: "Collects AI usage from this machine while Token Tracker is open. Automatically defers if a background service is already running.";
+                            font-size: Theme.font-xs;
+                            color: Theme.text-muted;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px * Theme.scale;
+                        alignment: center;
+                        PillButton {
+                            label: "Off";
+                            active: !root.local-collector-enabled;
+                            clicked => { root.set-local-collector(false); }
+                        }
+                        PillButton {
+                            label: "On";
+                            active: root.local-collector-enabled;
+                            clicked => { root.set-local-collector(true); }
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.border; }
+
+                // Row 2: Background Service setup
+                VerticalLayout {
+                    spacing: Theme.space-sm;
+
+                    HorizontalLayout {
+                        spacing: Theme.space-md;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 2px * Theme.scale;
+                            HorizontalLayout {
+                                spacing: Theme.space-sm;
+                                Text {
+                                    text: "Background Service (Runs When App Is Closed)";
+                                    font-size: Theme.font-sm;
+                                    font-weight: 500;
+                                    color: Theme.text-primary;
+                                    vertical-alignment: center;
+                                }
+                                StatusPill {
+                                    label: root.local-service-status;
+                                    ok: root.local-service-ok;
+                                }
+                            }
+                            Text {
+                                text: root.local-service-plan;
+                                font-size: Theme.font-xs;
+                                color: Theme.text-muted;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        if root.local-service-supported: HorizontalLayout {
+                            spacing: 6px * Theme.scale;
+                            alignment: center;
+                            PillButton {
+                                label: root.local-service-installed ? "Remove Service..." : "Install Service...";
+                                active: !root.local-service-installed;
+                                clicked => { root.confirm-service-open = !root.confirm-service-open; }
+                            }
+                        }
+                    }
+
+                    if root.confirm-service-open: Rectangle {
+                        border-radius: Theme.radius-sm;
+                        background: Theme.bg-elevated;
+                        border-width: 1px;
+                        border-color: Theme.border-accent;
+
+                        VerticalLayout {
+                            padding: Theme.space-sm;
+                            spacing: Theme.space-sm;
+
+                            Text {
+                                text: root.local-service-installed
+                                    ? "Confirm removal: stops and disables the user-level background collector service and deletes its service registration."
+                                    : "Confirm system changes: " + root.local-service-plan;
+                                font-size: Theme.font-xs;
+                                color: Theme.text-primary;
+                                wrap: word-wrap;
+                            }
+
+                            HorizontalLayout {
+                                spacing: Theme.space-sm;
+                                PillButton {
+                                    label: root.local-service-installed ? "Confirm Remove" : "Confirm Install";
+                                    active: true;
+                                    clicked => {
+                                        root.confirm-service-open = false;
+                                        if (root.local-service-installed) {
+                                            root.uninstall-local-service();
+                                        } else {
+                                            root.install-local-service();
+                                        }
+                                    }
+                                }
+                                PillButton {
+                                    label: "Cancel";
+                                    active: false;
+                                    clicked => { root.confirm-service-open = false; }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.border; }
+
+                // Row 3: Optional bundled Local Aggregator (off by default)
+                HorizontalLayout {
+                    spacing: Theme.space-md;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px * Theme.scale;
+                        HorizontalLayout {
+                            spacing: Theme.space-sm;
+                            Text {
+                                text: "Built-in Local Aggregator (Optional)";
+                                font-size: Theme.font-sm;
+                                font-weight: 500;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
+                            }
+                            StatusPill {
+                                label: root.local-aggregator-status;
+                                ok: root.local-aggregator-ok;
+                            }
+                        }
+                        Text {
+                            text: "Off by default. Runs a local SQLite aggregator on 127.0.0.1:8787 for single-PC use without modifying your saved remote/Docker server address.";
+                            font-size: Theme.font-xs;
+                            color: Theme.text-muted;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px * Theme.scale;
+                        alignment: center;
+                        PillButton {
+                            label: "Off";
+                            active: !root.local-aggregator-enabled;
+                            clicked => { root.set-local-aggregator(false); }
+                        }
+                        PillButton {
+                            label: "On";
+                            active: root.local-aggregator-enabled;
+                            clicked => { root.set-local-aggregator(true); }
+                        }
+                    }
+                }
+
+                // Row 4: Local Aggregator Background Service
+                VerticalLayout {
+                    spacing: Theme.space-sm;
+
+                    HorizontalLayout {
+                        spacing: Theme.space-md;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 2px * Theme.scale;
+                            HorizontalLayout {
+                                spacing: Theme.space-sm;
+                                Text {
+                                    text: "Local Aggregator Background Service";
+                                    font-size: Theme.font-sm;
+                                    font-weight: 500;
+                                    color: Theme.text-primary;
+                                    vertical-alignment: center;
+                                }
+                                StatusPill {
+                                    label: root.local-agg-service-status;
+                                    ok: root.local-agg-service-ok;
+                                }
+                            }
+                            Text {
+                                text: root.local-agg-service-plan;
+                                font-size: Theme.font-xs;
+                                color: Theme.text-muted;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        if root.local-service-supported: HorizontalLayout {
+                            spacing: 6px * Theme.scale;
+                            alignment: center;
+                            PillButton {
+                                label: root.local-agg-service-installed ? "Remove Service..." : "Install Service...";
+                                active: !root.local-agg-service-installed;
+                                clicked => { root.confirm-agg-service-open = !root.confirm-agg-service-open; }
+                            }
+                        }
+                    }
+
+                    if root.confirm-agg-service-open: Rectangle {
+                        border-radius: Theme.radius-sm;
+                        background: Theme.bg-elevated;
+                        border-width: 1px;
+                        border-color: Theme.border-accent;
+
+                        VerticalLayout {
+                            padding: Theme.space-sm;
+                            spacing: Theme.space-sm;
+
+                            Text {
+                                text: root.local-agg-service-installed
+                                    ? "Confirm removal: stops and disables the user-level local aggregator background service and deletes its service registration."
+                                    : "Confirm system changes: " + root.local-agg-service-plan;
+                                font-size: Theme.font-xs;
+                                color: Theme.text-primary;
+                                wrap: word-wrap;
+                            }
+
+                            HorizontalLayout {
+                                spacing: Theme.space-sm;
+                                PillButton {
+                                    label: root.local-agg-service-installed ? "Confirm Remove" : "Confirm Install";
+                                    active: true;
+                                    clicked => {
+                                        root.confirm-agg-service-open = false;
+                                        if (root.local-agg-service-installed) {
+                                            root.uninstall-local-agg-service();
+                                        } else {
+                                            root.install-local-agg-service();
+                                        }
+                                    }
+                                }
+                                PillButton {
+                                    label: "Cancel";
+                                    active: false;
+                                    clicked => { root.confirm-agg-service-open = false; }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.border; }
+
+                // Row 5: Antigravity CLI statusline setup
+                VerticalLayout {
+                    spacing: Theme.space-sm;
+
+                    HorizontalLayout {
+                        spacing: Theme.space-md;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 2px * Theme.scale;
+                            HorizontalLayout {
+                                spacing: Theme.space-sm;
+                                Text {
+                                    text: "Antigravity CLI (agy) Quota Statusline";
+                                    font-size: Theme.font-sm;
+                                    font-weight: 500;
+                                    color: Theme.text-primary;
+                                    vertical-alignment: center;
+                                }
+                                StatusPill {
+                                    label: root.local-agy-status;
+                                    ok: root.local-agy-ok;
+                                }
+                            }
+                            Text {
+                                text: root.local-agy-plan;
+                                font-size: Theme.font-xs;
+                                color: Theme.text-muted;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px * Theme.scale;
+                            alignment: center;
+                            PillButton {
+                                label: root.local-agy-configured ? "Remove..." : "Configure...";
+                                active: !root.local-agy-configured;
+                                clicked => { root.confirm-agy-open = !root.confirm-agy-open; }
+                            }
+                        }
+                    }
+
+                    if root.confirm-agy-open: Rectangle {
+                        border-radius: Theme.radius-sm;
+                        background: Theme.bg-elevated;
+                        border-width: 1px;
+                        border-color: Theme.border-accent;
+
+                        VerticalLayout {
+                            padding: Theme.space-sm;
+                            spacing: Theme.space-sm;
+
+                            Text {
+                                text: root.local-agy-configured
+                                    ? "Confirm removal: removes the `statusLine` key from ~/.gemini/antigravity-cli/settings.json (preserves all other keys)."
+                                    : "Confirm file edit: " + root.local-agy-plan;
+                                font-size: Theme.font-xs;
+                                color: Theme.text-primary;
+                                wrap: word-wrap;
+                            }
+
+                            if !root.local-agy-configured && root.local-agy-warning != "": Text {
+                                text: root.local-agy-warning;
+                                font-size: Theme.font-xs;
+                                color: Theme.warn;
+                                wrap: word-wrap;
+                            }
+
+                            HorizontalLayout {
+                                spacing: Theme.space-sm;
+                                PillButton {
+                                    label: root.local-agy-configured ? "Confirm Remove" : "Confirm Configure";
+                                    active: true;
+                                    clicked => {
+                                        root.confirm-agy-open = false;
+                                        if (root.local-agy-configured) {
+                                            root.remove-agy-statusline();
+                                        } else {
+                                            root.configure-agy-statusline();
+                                        }
+                                    }
+                                }
+                                PillButton {
+                                    label: "Cancel";
+                                    active: false;
+                                    clicked => { root.confirm-agy-open = false; }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if root.local-setup-error != "": Text {
+                    text: root.local-setup-error;
+                    font-size: Theme.font-xs;
+                    color: Theme.danger;
+                    wrap: word-wrap;
+                }
+                if root.local-setup-error == "" && root.local-setup-notice != "": Text {
+                    text: root.local-setup-notice;
+                    font-size: Theme.font-xs;
+                    color: Theme.accent-strong;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        // Appearance & Scaling Card
+        Card {
+            VerticalLayout {
+                padding: Theme.space-md;
+                spacing: Theme.space-md;
+                alignment: start;
+
+                Text {
+                    text: "Appearance & Display";
+                    font-size: Theme.font-md;
+                    font-weight: 600;
+                    color: Theme.text-primary;
+                }
+
+                // Theme Mode
+                HorizontalLayout {
+                    spacing: Theme.space-md;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px * Theme.scale;
+                        Text {
+                            text: "Color Theme";
+                            font-size: Theme.font-sm;
+                            font-weight: 500;
+                            color: Theme.text-primary;
+                        }
+                        Text {
+                            text: "Choose Light (off-white grey), Dark (greyish green), or OLED (true black)";
+                            font-size: Theme.font-xs;
+                            color: Theme.text-muted;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px * Theme.scale;
+                        PillButton {
+                            label: "Light";
+                            active: Theme.mode == 0;
+                            clicked => { root.set-theme(0); }
+                        }
+                        PillButton {
+                            label: "Dark";
+                            active: Theme.mode == 1;
+                            clicked => { root.set-theme(1); }
+                        }
+                        PillButton {
+                            label: "OLED";
+                            active: Theme.mode == 2;
+                            clicked => { root.set-theme(2); }
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.border; }
+
+                // UI Scale
+                HorizontalLayout {
+                    spacing: Theme.space-md;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px * Theme.scale;
+                        Text {
+                            text: "UI Scale";
+                            font-size: Theme.font-sm;
+                            font-weight: 500;
+                            color: Theme.text-primary;
+                        }
+                        Text {
+                            text: "Scales typography, spacing, cards, and charts across the entire window immediately";
+                            font-size: Theme.font-xs;
+                            color: Theme.text-muted;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px * Theme.scale;
+                        PillButton {
+                            label: "85%";
+                            active: Theme.scale < 0.92;
+                            clicked => { root.set-scale(0.85); }
+                        }
+                        PillButton {
+                            label: "100%";
+                            active: Theme.scale >= 0.92 && Theme.scale < 1.07;
+                            clicked => { root.set-scale(1.0); }
+                        }
+                        PillButton {
+                            label: "115%";
+                            active: Theme.scale >= 1.07 && Theme.scale < 1.20;
+                            clicked => { root.set-scale(1.15); }
+                        }
+                        PillButton {
+                            label: "125%";
+                            active: Theme.scale >= 1.20 && Theme.scale < 1.37;
+                            clicked => { root.set-scale(1.25); }
+                        }
+                        PillButton {
+                            label: "150%";
+                            active: Theme.scale >= 1.37;
+                            clicked => { root.set-scale(1.50); }
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.border; }
+
+                // Default Overview Period
+                HorizontalLayout {
+                    spacing: Theme.space-md;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px * Theme.scale;
+                        Text {
+                            text: "Default Overview Range";
+                            font-size: Theme.font-sm;
+                            font-weight: 500;
+                            color: Theme.text-primary;
+                        }
+                        Text {
+                            text: "Time window loaded automatically on startup (saved with preferences)";
+                            font-size: Theme.font-xs;
+                            color: Theme.text-muted;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px * Theme.scale;
+                        PillButton {
+                            label: "24H";
+                            active: root.default-range == 0;
+                            clicked => { root.set-default-range(0); }
+                        }
+                        PillButton {
+                            label: "7D";
+                            active: root.default-range == 1;
+                            clicked => { root.set-default-range(1); }
+                        }
+                        PillButton {
+                            label: "30D";
+                            active: root.default-range == 2;
+                            clicked => { root.set-default-range(2); }
+                        }
+                        PillButton {
+                            label: "All";
+                            active: root.default-range == 3;
+                            clicked => { root.set-default-range(3); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
