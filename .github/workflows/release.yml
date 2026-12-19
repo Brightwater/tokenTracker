@@ -170,7 +170,7 @@ jobs:
         run: |
           chmod +x artifacts/tokenTracker-aggregator-linux-x86_64
           cat <<'EOF' > artifacts/Dockerfile.release
-          FROM debian:bookworm-slim
+          FROM debian:trixie-slim
           RUN apt-get update \
               && apt-get install -y --no-install-recommends ca-certificates curl \
               && rm -rf /var/lib/apt/lists/* \

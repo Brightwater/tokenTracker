@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM rust:1-bookworm AS builder
+FROM rust:1-trixie AS builder
 WORKDIR /src
 
 # Copy workspace manifests and sources (only tokenTracker-aggregator is built).
@@ -12,7 +12,7 @@ COPY tokenTracker-app ./tokenTracker-app
 
 RUN cargo build --release --locked -p tokenTracker-aggregator
 
-FROM debian:bookworm-slim AS runtime
+FROM debian:trixie-slim AS runtime
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
