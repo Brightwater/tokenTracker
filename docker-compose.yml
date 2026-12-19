@@ -1,5 +1,7 @@
 services:
   aggregator:
+    # Or use the prebuilt GHCR image instead of building from source:
+    # image: ghcr.io/<your-github-username>/tokentracker-aggregator:latest
     build:
       context: .
       dockerfile: Dockerfile

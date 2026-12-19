@@ -122,6 +122,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      packages: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -139,6 +140,8 @@ jobs:
             next="v${major}.${minor}.$((patch + 1))"
           fi
           echo "tag=$next" >> "$GITHUB_OUTPUT"
+          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "image=ghcr.io/${owner}/tokentracker-aggregator" >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@v4
         with:
@@ -153,5 +156,41 @@ jobs:
           make_latest: true
           generate_release_notes: true
           body: |
-            > **Note:** `tokenTracker-app` bundles both the local collector and an optional local aggregator (both toggleable in **Settings**; local aggregator is off by default so remote/Docker setups stay untouched on upgrade). Use standalone `tokenTracker-collector` (`tokenTracker-collector setup`) for headless VMs/servers, and standalone `tokenTracker-aggregator` for always-on multi-machine servers.
+            > **Note:** `tokenTracker-app` bundles both the local collector and an optional local aggregator (both toggleable in **Settings**; local aggregator is off by default so remote/Docker setups stay untouched on upgrade). Use standalone `tokenTracker-collector` (`tokenTracker-collector setup`) for headless VMs/servers, and standalone `tokenTracker-aggregator` (or the `ghcr.io` Docker image) for always-on multi-machine servers.
           files: artifacts/*
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push aggregator Docker image
+        run: |
+          chmod +x artifacts/tokenTracker-aggregator-linux-x86_64
+          cat <<'EOF' > artifacts/Dockerfile.release
+          FROM debian:bookworm-slim
+          RUN apt-get update \
+              && apt-get install -y --no-install-recommends ca-certificates curl \
+              && rm -rf /var/lib/apt/lists/* \
+              && useradd --create-home --uid 1000 --shell /usr/sbin/nologin tokentracker \
+              && mkdir -p /data \
+              && chown tokentracker:tokentracker /data
+          COPY tokenTracker-aggregator-linux-x86_64 /usr/local/bin/tokenTracker-aggregator
+          USER tokentracker
+          WORKDIR /data
+          EXPOSE 8787
+          VOLUME ["/data"]
+          HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+              CMD curl -fsS http://127.0.0.1:8787/health || exit 1
+          ENTRYPOINT ["/usr/local/bin/tokenTracker-aggregator"]
+          EOF
+          docker build \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            -f artifacts/Dockerfile.release \
+            -t "${{ steps.version.outputs.image }}:${{ steps.version.outputs.tag }}" \
+            -t "${{ steps.version.outputs.image }}:latest" \
+            artifacts
+          docker push "${{ steps.version.outputs.image }}:${{ steps.version.outputs.tag }}"
+          docker push "${{ steps.version.outputs.image }}:latest"
