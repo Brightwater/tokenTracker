@@ -1,0 +1,17 @@
+services:
+  aggregator:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: token-tracker-aggregator
+    restart: unless-stopped
+    ports:
+      # Use "127.0.0.1:8787:8787" if exposing only via SSH tunnel or reverse proxy.
+      - "8787:8787"
+    environment:
+      TOKEN_TRACKER_BIND_ADDRESS: "0.0.0.0"
+      TOKEN_TRACKER_PORT: "8787"
+      TOKEN_TRACKER_DATABASE_PATH: "/data/token-tracker.sqlite3"
+      RUST_LOG: "tokenTracker_aggregator=info,token_tracker_aggregator=info,warn"
+    volumes:
+      - ./data:/data

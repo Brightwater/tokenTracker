@@ -24,6 +24,8 @@ I want to see which coding chats use the most tokens and how much of my subscrip
 
 From the repository root, run `cd tokenTracker-aggregator`, copy [.env.example](tokenTracker-aggregator/.env.example) to `.env` (`cp .env.example .env`), and run `cargo run --locked`. In another terminal on the same machine, run `curl http://127.0.0.1:8787/health`. On Linux, Ctrl+C or SIGTERM starts a graceful shutdown.
 
+For an always-on Docker deployment, run `docker compose up -d --build` from the repository root (see [Dockerfile](Dockerfile) and [docker-compose.yml](docker-compose.yml)). Persistent SQLite data is stored in `./data/token-tracker.sqlite3`. To migrate an existing database, stop the old aggregator, copy your `*.sqlite3*` files into `./data/token-tracker.sqlite3` (matching `TOKEN_TRACKER_DATABASE_PATH`), and start the container. To update later, run `git pull && docker compose up -d --build`.
+
 The service reads `.env` from its working directory and requires `TOKEN_TRACKER_BIND_ADDRESS`, `TOKEN_TRACKER_PORT` (or combined `TOKEN_TRACKER_LISTEN`), and `TOKEN_TRACKER_DATABASE_PATH`. A relative database path resolves from that same directory. Exported environment variables override their matching file entries.
 
 HTTP handlers await a shared SQLx pool. Each ingestion batch acquires a SQLite write transaction before reading its checkpoint. Other writers wait and WAL readers can continue. The API currently accepts unauthenticated writes. Use a trusted network or bind to loopback and forward the port over SSH.
@@ -96,7 +98,6 @@ Run `bash scripts/check-rust.sh` from the repository root to check formatting, C
 - **`tokenTracker-aggregator` (standalone server):** Always-on server binary for multi-machine setups (and planned Docker container deployment).
 
 ### Backlog
-- Docker image / `docker-compose.yml` for always-on `tokenTracker-aggregator` deployment.
 - Chats page search box and client filter (`All / Antigravity / Codex / Claude`).
 - Optional monthly plan cost per subscription to display `Est. Value / Plan Cost` ROI.
 - Hourly rollup option for Pearson `r` on subscription value estimates to smooth sub-minute poll jitter.

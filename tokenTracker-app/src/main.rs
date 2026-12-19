@@ -29,6 +29,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     let window = AppWindow::new()?;
+    let _ = slint::set_xdg_app_id("tokenTracker-app");
     let prefs = Arc::new(Mutex::new(preferences::load()));
     let initial_prefs = prefs.lock().map(|p| p.clone()).unwrap_or_default();
 
