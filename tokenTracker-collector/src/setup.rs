@@ -170,7 +170,7 @@ pub fn describe_service_install_for(target: ServiceTarget, exe: &Path) -> String
         let task_name = target.windows_task();
         let exec = format_command(exe, target.subcommand());
         format!(
-            "Registers per-user Windows Task Scheduler logon task `{task_name}` (no admin/UAC required) running `{exec}` on user sign-in, and starts it immediately."
+            "Adds per-user Windows startup entry `{task_name}` under HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run (no admin/UAC required) running `{exec}` on sign-in, and starts it immediately."
         )
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
@@ -368,8 +368,9 @@ pub fn inspect_service_state_for(target: ServiceTarget) -> ServiceState {
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let Ok(output) = Command::new("schtasks")
-            .args(["/Query", "/TN", target.windows_task(), "/FO", "LIST"])
+        const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+        let Ok(output) = Command::new("reg")
+            .args(["query", RUN_KEY, "/v", target.windows_task()])
             .creation_flags(CREATE_NO_WINDOW)
             .output()
         else {
@@ -378,11 +379,11 @@ pub fn inspect_service_state_for(target: ServiceTarget) -> ServiceState {
         if !output.status.success() {
             return ServiceState::NotInstalled;
         }
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        if stdout
-            .lines()
-            .any(|line| line.to_ascii_lowercase().contains("status:") && line.contains("Running"))
-        {
+        let running = match target {
+            ServiceTarget::Collector => service::is_collector_running(),
+            ServiceTarget::Aggregator => is_named_lock_held("aggregator.lock"),
+        };
+        if running {
             ServiceState::Running
         } else {
             ServiceState::InstalledStopped
@@ -445,25 +446,26 @@ pub fn install_service_for(target: ServiceTarget, exe: &Path) -> Result<ServiceA
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let task_name = target.windows_task();
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+        let entry_name = target.windows_task();
         let task_cmd = format_command(exe, target.subcommand());
-        let create = Command::new("schtasks")
+        let create = Command::new("reg")
             .args([
-                "/Create", "/TN", task_name, "/SC", "ONLOGON", "/RL", "LIMITED", "/F", "/TR",
-                &task_cmd,
+                "add", RUN_KEY, "/v", entry_name, "/t", "REG_SZ", "/d", &task_cmd, "/f",
             ])
             .creation_flags(CREATE_NO_WINDOW)
             .output()?;
         if !create.status.success() {
             let stderr = String::from_utf8_lossy(&create.stderr);
-            return Err(format!("schtasks /Create failed: {}", stderr.trim()).into());
+            return Err(format!("reg add failed: {}", stderr.trim()).into());
         }
-        let _ = Command::new("schtasks")
-            .args(["/Run", "/TN", task_name])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
+        Command::new(exe)
+            .arg(target.subcommand())
+            .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+            .spawn()?;
         Ok(ServiceActionReport {
-            summary: format!("Installed and started Task Scheduler job `{task_name}`"),
+            summary: format!("Installed and started `{entry_name}`"),
             note: Some("Runs automatically on user sign-in without admin privileges.".to_owned()),
         })
     }
@@ -504,21 +506,28 @@ pub fn uninstall_service_for(target: ServiceTarget) -> Result<ServiceActionRepor
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let task_name = target.windows_task();
-        let _ = Command::new("schtasks")
-            .args(["/End", "/TN", task_name])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
-        let delete = Command::new("schtasks")
-            .args(["/Delete", "/TN", task_name, "/F"])
+        const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+        let entry_name = target.windows_task();
+        let lock_file = match target {
+            ServiceTarget::Collector => "collector.lock",
+            ServiceTarget::Aggregator => "aggregator.lock",
+        };
+        if let Some(pid) = read_lock_pid(lock_file) {
+            let _ = Command::new("taskkill")
+                .args(["/PID", &pid.to_string(), "/F"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+        }
+        let delete = Command::new("reg")
+            .args(["delete", RUN_KEY, "/v", entry_name, "/f"])
             .creation_flags(CREATE_NO_WINDOW)
             .output()?;
         if !delete.status.success() {
             let stderr = String::from_utf8_lossy(&delete.stderr);
-            return Err(format!("schtasks /Delete failed: {}", stderr.trim()).into());
+            return Err(format!("reg delete failed: {}", stderr.trim()).into());
         }
         Ok(ServiceActionReport {
-            summary: format!("Removed Task Scheduler job `{task_name}`"),
+            summary: format!("Removed startup entry `{entry_name}`"),
             note: None,
         })
     }
@@ -527,6 +536,25 @@ pub fn uninstall_service_for(target: ServiceTarget) -> Result<ServiceActionRepor
         let _ = target;
         Err("background service removal is currently supported on Linux and Windows".into())
     }
+}
+
+/// Checks whether a named lockfile under `<config_dir>/token-tracker/` is currently locked by another process.
+#[cfg(target_os = "windows")]
+fn is_named_lock_held(filename: &str) -> bool {
+    let Some(path) = dirs::config_dir().map(|dir| dir.join("token-tracker").join(filename)) else {
+        return false;
+    };
+    let Ok(file) = fs::OpenOptions::new().read(true).write(true).open(&path) else {
+        return false;
+    };
+    matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock))
+}
+
+/// Reads the recorded PID from a lockfile under `<config_dir>/token-tracker/` if present.
+#[cfg(target_os = "windows")]
+fn read_lock_pid(filename: &str) -> Option<u32> {
+    let path = dirs::config_dir()?.join("token-tracker").join(filename);
+    fs::read_to_string(path).ok()?.trim().parse::<u32>().ok()
 }
 
 /// Runs an external command and returns its stderr when it exits with a non-zero status.

@@ -318,10 +318,12 @@ fn wire_local_collector(
         if let Ok(mut ctrl) = ctrl_install.lock() {
             ctrl.stop_collector();
             let exe = setup::resolve_current_exe();
-            apply_service_report(
-                &window,
-                setup::install_service_for(setup::ServiceTarget::Collector, &exe),
-            );
+            let outcome = setup::install_service_for(setup::ServiceTarget::Collector, &exe);
+            let failed = outcome.is_err();
+            apply_service_report(&window, outcome);
+            if failed && col_pref {
+                let _ = ctrl.start_collector();
+            }
             ctrl.sync_to_window(&window, col_pref, agg_pref);
         }
     });
@@ -356,10 +358,13 @@ fn wire_local_collector(
         if let Ok(mut ctrl) = ctrl_agg_install.lock() {
             ctrl.stop_aggregator();
             let exe = setup::resolve_current_exe();
-            apply_service_report(
-                &window,
-                setup::install_service_for(setup::ServiceTarget::Aggregator, &exe),
-            );
+            let outcome = setup::install_service_for(setup::ServiceTarget::Aggregator, &exe);
+            let failed = outcome.is_err();
+            apply_service_report(&window, outcome);
+            if failed && agg_pref {
+                let source = window.get_source().to_string();
+                let _ = ctrl.start_aggregator(&source);
+            }
             ctrl.sync_to_window(&window, col_pref, agg_pref);
         }
     });
