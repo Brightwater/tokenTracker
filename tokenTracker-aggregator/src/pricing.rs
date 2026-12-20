@@ -82,6 +82,7 @@ impl PriceCatalog {
 
 #[derive(Deserialize)]
 struct LiteLlmEntry {
+    alias_of: Option<String>,
     litellm_provider: Option<String>,
     input_cost_per_token: Option<f64>,
     output_cost_per_token: Option<f64>,
@@ -155,13 +156,18 @@ pub fn start_background_refresh(pool: SqlitePool) -> tokio::task::JoinHandle<()>
     })
 }
 
-/// Parses LiteLLM's `model_prices_and_context_window.json` into USD-per-1M-token rows.
+/// Maximum alias hops to follow when resolving LiteLLM `alias_of` entries.
+const MAX_ALIAS_DEPTH: usize = 8;
+
+/// Parses LiteLLM's `model_prices_and_context_window.json` into USD-per-1M-token rows,
+/// expanding `alias_of` entries to inherit their target model's rates.
 fn parse_litellm_catalog(
     raw_json: &str,
     updated_at_ms: i64,
 ) -> Result<Vec<ModelPrice>, serde_json::Error> {
     let entries: HashMap<String, serde_json::Value> = serde_json::from_str(raw_json)?;
-    let mut prices = Vec::new();
+    let mut by_model: HashMap<String, ModelPrice> = HashMap::new();
+    let mut aliases: HashMap<String, String> = HashMap::new();
 
     for (model, value) in entries {
         if model == "sample_spec" || model.trim().is_empty() {
@@ -170,26 +176,56 @@ fn parse_litellm_catalog(
         let Ok(entry) = serde_json::from_value::<LiteLlmEntry>(value) else {
             continue;
         };
-        let Some(input_per_million) = to_per_million(entry.input_cost_per_token) else {
+        if let (Some(input_per_million), Some(output_per_million)) = (
+            to_per_million(entry.input_cost_per_token),
+            to_per_million(entry.output_cost_per_token),
+        ) {
+            by_model.insert(
+                model.clone(),
+                ModelPrice {
+                    model,
+                    provider: entry.litellm_provider.filter(|value| !value.is_empty()),
+                    input_per_million,
+                    output_per_million,
+                    cache_read_per_million: to_per_million(entry.cache_read_input_token_cost),
+                    cache_write_per_million: to_per_million(entry.cache_creation_input_token_cost),
+                    updated_at_ms,
+                },
+            );
             continue;
-        };
-        let Some(output_per_million) = to_per_million(entry.output_cost_per_token) else {
-            continue;
-        };
+        }
+        if let Some(target) = entry.alias_of.filter(|value| !value.trim().is_empty()) {
+            aliases.insert(model, target);
+        }
+    }
 
-        prices.push(ModelPrice {
-            model,
-            provider: entry.litellm_provider.filter(|value| !value.is_empty()),
-            input_per_million,
-            output_per_million,
-            cache_read_per_million: to_per_million(entry.cache_read_input_token_cost),
-            cache_write_per_million: to_per_million(entry.cache_creation_input_token_cost),
-            updated_at_ms,
-        });
+    let mut prices: Vec<ModelPrice> = by_model.values().cloned().collect();
+    for (alias_model, initial_target) in &aliases {
+        if let Some(target_price) = resolve_alias_target(initial_target, &by_model, &aliases) {
+            let mut aliased = target_price.clone();
+            aliased.model = alias_model.clone();
+            prices.push(aliased);
+        }
     }
 
     prices.sort_by(|a, b| a.model.cmp(&b.model));
     Ok(prices)
+}
+
+/// Follows LiteLLM `alias_of` links up to `MAX_ALIAS_DEPTH` hops to find a concrete `ModelPrice`.
+fn resolve_alias_target<'a>(
+    initial_target: &'a str,
+    by_model: &'a HashMap<String, ModelPrice>,
+    aliases: &'a HashMap<String, String>,
+) -> Option<&'a ModelPrice> {
+    let mut current = initial_target;
+    for _ in 0..MAX_ALIAS_DEPTH {
+        if let Some(price) = by_model.get(current) {
+            return Some(price);
+        }
+        current = aliases.get(current)?.as_str();
+    }
+    None
 }
 
 /// Returns LiteLLM provider key prefixes corresponding to a chat's reported `model_provider`.
@@ -291,5 +327,59 @@ mod tests {
             )
             .unwrap();
         assert!((gemini_cost - 2.0).abs() < 1e-9);
+    }
+
+    /// Verifies LiteLLM `alias_of` entries inherit their target's rates and safely skip cycles or missing targets.
+    #[test]
+    fn resolves_litellm_aliases_including_gemini_helium() {
+        let raw = r#"{
+            "gemini/gemini-helium": {
+                "litellm_provider": "gemini",
+                "input_cost_per_token": 0.0000015,
+                "output_cost_per_token": 0.0000075,
+                "cache_read_input_token_cost": 0.000000075
+            },
+            "gemini/gemini-4-helium": {
+                "alias_of": "gemini/gemini-helium"
+            },
+            "gemini/gemini-helium-chained": {
+                "alias_of": "gemini/gemini-4-helium"
+            },
+            "broken/dangling": {
+                "alias_of": "broken/nonexistent"
+            },
+            "broken/cycle-a": {
+                "alias_of": "broken/cycle-b"
+            },
+            "broken/cycle-b": {
+                "alias_of": "broken/cycle-a"
+            }
+        }"#;
+
+        let rows = parse_litellm_catalog(raw, 1_700_000_000_000).unwrap();
+        assert_eq!(rows.len(), 3);
+
+        let catalog = PriceCatalog::from_rows(rows);
+        let tokens = Tokens {
+            input: 1_000_000,
+            output: 1_000_000,
+            cache_read: 1_000_000,
+            cache_write: 0,
+            reasoning: 0,
+        };
+
+        // 1M input ($1.50) + 1M output ($7.50) + 1M cache_read ($0.075) = $9.075
+        let helium_cost = catalog
+            .calculate_cost("gemini-4-helium", Some("google"), tokens)
+            .unwrap();
+        assert!((helium_cost - 9.075).abs() < 1e-9);
+
+        let chained_cost = catalog
+            .calculate_cost("gemini-helium-chained", Some("google"), tokens)
+            .unwrap();
+        assert!((chained_cost - 9.075).abs() < 1e-9);
+
+        assert!(catalog.lookup("broken/dangling", None).is_none());
+        assert!(catalog.lookup("broken/cycle-a", None).is_none());
     }
 }
