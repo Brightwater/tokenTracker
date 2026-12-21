@@ -33,7 +33,8 @@ impl State {
         window.set_ov_top_models(list(build_model_share_rows(summary.models, 6)));
         window.set_ov_heatmap(list(cards::build_heatmap(today_local, &daily_map)));
 
-        let (recent_ids, recent_rows) = cards::build_recent_chats(&grouped_chats, now);
+        let (recent_ids, recent_rows) =
+            cards::build_recent_chats(&grouped_chats, &self.data.estimates, now);
         self.recent_chats = recent_ids;
         window.set_ov_recent_chats(list(recent_rows));
     }

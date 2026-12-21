@@ -4,7 +4,6 @@ import {
     ChatBurnBucket,
     ChatLegendItem,
     DualLinePoint,
-    DualQuotaChart,
     MultiChatBurnChart,
 } from "charts.slint";
 import {
@@ -46,6 +45,7 @@ export component ChatsView inherits VerticalLayout {
     in property <int> sort-mode: 0; // 0 = Recent, 1 = Tokens, 2 = Value
 
     in property <int> chart-range: 1; // 0 = 24h, 1 = 7d, 2 = 30d
+    in property <bool> chart-show-usage: false;
     in property <string> chart-subtitle: "";
     in property <[ChatLegendItem]> chart-legend: [];
     in property <image> chart-image;
@@ -75,22 +75,30 @@ export component ChatsView inherits VerticalLayout {
     callback select-chat(int);
     callback set-sort(int);
     callback select-chart-range(int);
+    callback toggle-chart-mode(bool);
     callback chart-resized(int, int);
-    callback detail-quota-chart-resized(int, int);
 
     padding: Theme.space-lg;
     spacing: Theme.space-md;
 
-    // Top: Per-chat colored token burn chart
+    // Top: Per-chat Token Burn / Selected Chat Usage Burn chart
     MultiChatBurnChart {
         title: "Chat Token Burn";
         subtitle: root.chart-subtitle;
         range-index: root.chart-range;
+        show-usage-burn: root.chart-show-usage;
         legend: root.chart-legend;
         chart-image: root.chart-image;
         points: root.chart-points;
         y-ticks: root.chart-y-ticks;
+        usage-primary-label: root.detail-quota-primary-label;
+        usage-secondary-label: root.detail-quota-secondary-label;
+        usage-subtitle: root.detail-quota-subtitle;
+        usage-image: root.detail-quota-image;
+        usage-points: root.detail-quota-points;
+        usage-y-ticks: root.detail-quota-y-ticks;
         select-range(r) => { root.select-chart-range(r); }
+        toggle-mode(usage) => { root.toggle-chart-mode(usage); }
         select-chat(idx) => { root.select-chat(idx); }
         chart-resized(w, h) => { root.chart-resized(w, h); }
     }
@@ -99,13 +107,25 @@ export component ChatsView inherits VerticalLayout {
     HorizontalLayout {
         spacing: Theme.space-sm;
 
-        Text {
-            text: "Conversations (" + root.chats.length + ")";
-            font-size: Theme.font-md;
-            font-weight: 600;
-            color: Theme.text-primary;
+        HorizontalLayout {
             horizontal-stretch: 1;
-            vertical-alignment: center;
+            spacing: Theme.space-sm;
+
+            Text {
+                text: "Conversations (" + root.chats.length + ")";
+                font-size: Theme.font-md;
+                font-weight: 600;
+                color: Theme.text-primary;
+                vertical-alignment: center;
+            }
+
+            Text {
+                text: "5hr/week";
+                font-size: Theme.font-xs;
+                font-weight: 500;
+                color: Theme.accent;
+                vertical-alignment: center;
+            }
         }
 
         HorizontalLayout {
@@ -210,7 +230,7 @@ export component ChatsView inherits VerticalLayout {
                                     text: row.quota-burn;
                                     font-size: Theme.font-xs;
                                     font-weight: 500;
-                                    color: Theme.warn;
+                                    color: Theme.accent;
                                 }
                                 Text {
                                     text: row.tokens;
@@ -343,17 +363,6 @@ export component ChatsView inherits VerticalLayout {
                             color: Theme.text-muted;
                             overflow: elide;
                         }
-                    }
-
-                    DualQuotaChart {
-                        title: "Quota Over Time";
-                        subtitle: root.detail-quota-subtitle;
-                        primary-label: root.detail-quota-primary-label;
-                        secondary-label: root.detail-quota-secondary-label;
-                        chart-image: root.detail-quota-image;
-                        points: root.detail-quota-points;
-                        y-ticks: root.detail-quota-y-ticks;
-                        chart-resized(w, h) => { root.detail-quota-chart-resized(w, h); }
                     }
                 }
             }

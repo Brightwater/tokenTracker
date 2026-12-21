@@ -546,15 +546,24 @@ export component MultiChatBurnChart inherits Card {
     in property <string> title: "Chat Token Burn";
     in property <string> subtitle: "";
     in property <int> range-index: 1; // 0=24h, 1=7d, 2=30d
+    in property <bool> show-usage-burn: false;
     in property <[ChatLegendItem]> legend: [];
     in property <image> chart-image;
     in property <[ChatBurnBucket]> points: [];
     in property <[string]> y-ticks: [];
+    in property <string> usage-primary-label: "";
+    in property <string> usage-secondary-label: "";
+    in property <string> usage-subtitle: "";
+    in property <image> usage-image;
+    in property <[DualLinePoint]> usage-points: [];
+    in property <[string]> usage-y-ticks: [];
     callback select-range(int);
+    callback toggle-mode(bool);
     callback select-chat(int);
     callback chart-resized(int, int);
 
     property <int> hovered-index: -1;
+    property <int> active-point-count: root.show-usage-burn ? root.usage-points.length : root.points.length;
 
     min-width: 0px;
     preferred-width: 0px;
@@ -571,44 +580,74 @@ export component MultiChatBurnChart inherits Card {
                 preferred-width: 0px;
                 spacing: 2px * Theme.scale;
                 Text {
-                    text: root.title;
+                    text: root.show-usage-burn ? "Chat Usage Burn" : root.title;
                     font-size: Theme.font-md;
                     font-weight: 600;
                     color: Theme.text-primary;
                     overflow: elide;
                 }
                 Text {
-                    text: hovered-index >= 0 && hovered-index < points.length
-                        ? points[hovered-index].full-date + "  ·  " + points[hovered-index].summary
-                        : root.subtitle;
+                    text: root.show-usage-burn
+                        ? (hovered-index >= 0 && hovered-index < usage-points.length
+                            ? usage-points[hovered-index].full-date
+                                + (usage-points[hovered-index].primary-text != "" ? "  ·  " + root.usage-primary-label + ": " + usage-points[hovered-index].primary-text : "")
+                                + (usage-points[hovered-index].secondary-text != "" ? "  ·  " + root.usage-secondary-label + ": " + usage-points[hovered-index].secondary-text : "")
+                            : root.usage-subtitle)
+                        : (hovered-index >= 0 && hovered-index < points.length
+                            ? points[hovered-index].full-date + "  ·  " + points[hovered-index].summary
+                            : root.subtitle);
                     font-size: Theme.font-xs;
-                    color: hovered-index >= 0 ? Theme.accent-strong : Theme.text-muted;
+                    color: hovered-index >= 0 && hovered-index < active-point-count ? Theme.accent-strong : Theme.text-muted;
                     overflow: elide;
                 }
             }
 
             HorizontalLayout {
-                spacing: 4px * Theme.scale;
-                PillButton {
-                    label: "24h";
-                    active: root.range-index == 0;
-                    clicked => { root.select-range(0); }
+                spacing: Theme.space-sm;
+
+                HorizontalLayout {
+                    spacing: 4px * Theme.scale;
+                    PillButton {
+                        label: "Token Burn";
+                        active: !root.show-usage-burn;
+                        clicked => {
+                            root.hovered-index = -1;
+                            root.toggle-mode(false);
+                        }
+                    }
+                    PillButton {
+                        label: "Usage Burn";
+                        active: root.show-usage-burn;
+                        clicked => {
+                            root.hovered-index = -1;
+                            root.toggle-mode(true);
+                        }
+                    }
                 }
-                PillButton {
-                    label: "7d";
-                    active: root.range-index == 1;
-                    clicked => { root.select-range(1); }
-                }
-                PillButton {
-                    label: "30d";
-                    active: root.range-index == 2;
-                    clicked => { root.select-range(2); }
+
+                HorizontalLayout {
+                    spacing: 4px * Theme.scale;
+                    PillButton {
+                        label: "24h";
+                        active: root.range-index == 0;
+                        clicked => { root.select-range(0); }
+                    }
+                    PillButton {
+                        label: "7d";
+                        active: root.range-index == 1;
+                        clicked => { root.select-range(1); }
+                    }
+                    PillButton {
+                        label: "30d";
+                        active: root.range-index == 2;
+                        clicked => { root.select-range(2); }
+                    }
                 }
             }
         }
 
-        // Clickable color legend linking plotted lines to chat rows below
-        if root.legend.length > 0: HorizontalLayout {
+        // Clickable color legend (Token Burn) or active quota window legend (Usage Burn)
+        if !root.show-usage-burn && root.legend.length > 0: HorizontalLayout {
             spacing: 6px * Theme.scale;
             alignment: start;
 
@@ -653,13 +692,55 @@ export component MultiChatBurnChart inherits Card {
             }
         }
 
+        if root.show-usage-burn && (root.usage-primary-label != "" || root.usage-secondary-label != ""): HorizontalLayout {
+            spacing: Theme.space-md;
+            alignment: start;
+            height: 22px * Theme.scale;
+
+            if root.usage-primary-label != "": HorizontalLayout {
+                spacing: 5px * Theme.scale;
+                Rectangle {
+                    width: 8px * Theme.scale;
+                    height: 8px * Theme.scale;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 4px * Theme.scale;
+                    background: Theme.chart-usd;
+                }
+                Text {
+                    text: root.usage-primary-label;
+                    font-size: Theme.font-xs;
+                    font-weight: 600;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                }
+            }
+
+            if root.usage-secondary-label != "": HorizontalLayout {
+                spacing: 5px * Theme.scale;
+                Rectangle {
+                    width: 8px * Theme.scale;
+                    height: 8px * Theme.scale;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 4px * Theme.scale;
+                    background: Theme.warn;
+                }
+                Text {
+                    text: root.usage-secondary-label;
+                    font-size: Theme.font-xs;
+                    font-weight: 600;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
         HorizontalLayout {
             spacing: 6px * Theme.scale;
 
             ChartYAxis {
                 width: 44px * Theme.scale;
                 height: 152px * Theme.scale;
-                y-ticks: root.y-ticks;
+                y-ticks: root.show-usage-burn ? root.usage-y-ticks : root.y-ticks;
             }
 
             plot-area := Rectangle {
@@ -681,25 +762,27 @@ export component MultiChatBurnChart inherits Card {
                     baseline-opacity: 0.85;
                 }
 
-                if root.points.length == 0: Text {
-                    text: "No hourly chat token activity in this window";
+                if root.active-point-count == 0: Text {
+                    text: root.show-usage-burn
+                        ? "No quota burn recorded for this chat in the past 30 days"
+                        : "No hourly chat token activity in this window";
                     font-size: Theme.font-sm;
                     color: Theme.text-muted;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
 
-                if root.points.length > 0: Image {
+                if root.active-point-count > 0: Image {
                     x: 0;
                     y: 0;
                     width: parent.width;
                     height: parent.height;
-                    source: root.chart-image;
+                    source: root.show-usage-burn ? root.usage-image : root.chart-image;
                     image-fit: fill;
                     image-rendering: smooth;
                 }
 
-                if root.hovered-index >= 0 && root.hovered-index < root.points.length: Rectangle {
+                if !root.show-usage-burn && root.hovered-index >= 0 && root.hovered-index < root.points.length: Rectangle {
                     x: parent.width * root.points[root.hovered-index].x-frac - 0.5px;
                     y: parent.height * 0.14;
                     width: 1px;
@@ -708,8 +791,39 @@ export component MultiChatBurnChart inherits Card {
                     opacity: 0.75;
                 }
 
+                if root.show-usage-burn && root.hovered-index >= 0 && root.hovered-index < root.usage-points.length: Rectangle {
+                    x: parent.width * root.usage-points[root.hovered-index].x-frac - 0.5px;
+                    y: parent.height * 0.14;
+                    width: 1px;
+                    height: parent.height * 0.80;
+                    background: Theme.border-strong;
+                    opacity: 0.75;
+                }
+
+                if root.show-usage-burn && root.hovered-index >= 0 && root.hovered-index < root.usage-points.length && root.usage-points[root.hovered-index].y2-frac >= 0.0: Rectangle {
+                    width: 10px * Theme.scale;
+                    height: 10px * Theme.scale;
+                    border-radius: 5px * Theme.scale;
+                    x: parent.width * root.usage-points[root.hovered-index].x-frac - self.width / 2;
+                    y: parent.height * root.usage-points[root.hovered-index].y2-frac - self.height / 2;
+                    background: Theme.bg-card;
+                    border-width: 2px * Theme.scale;
+                    border-color: Theme.warn;
+                }
+
+                if root.show-usage-burn && root.hovered-index >= 0 && root.hovered-index < root.usage-points.length && root.usage-points[root.hovered-index].y1-frac >= 0.0: Rectangle {
+                    width: 10px * Theme.scale;
+                    height: 10px * Theme.scale;
+                    border-radius: 5px * Theme.scale;
+                    x: parent.width * root.usage-points[root.hovered-index].x-frac - self.width / 2;
+                    y: parent.height * root.usage-points[root.hovered-index].y1-frac - self.height / 2;
+                    background: Theme.bg-card;
+                    border-width: 2px * Theme.scale;
+                    border-color: Theme.chart-usd;
+                }
+
                 ChartHoverTouch {
-                    point-count: root.points.length;
+                    point-count: root.active-point-count;
                     hovered-index <=> root.hovered-index;
                 }
             }
@@ -729,14 +843,36 @@ export component MultiChatBurnChart inherits Card {
                 height: 16px * Theme.scale;
                 background: transparent;
 
-                for pt[idx] in root.points: Text {
-                    visible: pt.label != "";
-                    x: max(0px, min(parent.width - self.width, parent.width * pt.x-frac - self.width / 2));
-                    y: 0;
-                    text: pt.label;
-                    font-size: Theme.font-xs;
-                    font-weight: idx == root.hovered-index ? 600 : 400;
-                    color: idx == root.hovered-index ? Theme.text-primary : Theme.text-muted;
+                if !root.show-usage-burn: Rectangle {
+                    width: 100%;
+                    height: 100%;
+                    background: transparent;
+
+                    for pt[idx] in root.points: Text {
+                        visible: pt.label != "";
+                        x: max(0px, min(parent.width - self.width, parent.width * pt.x-frac - self.width / 2));
+                        y: 0;
+                        text: pt.label;
+                        font-size: Theme.font-xs;
+                        font-weight: idx == root.hovered-index ? 600 : 400;
+                        color: idx == root.hovered-index ? Theme.text-primary : Theme.text-muted;
+                    }
+                }
+
+                if root.show-usage-burn: Rectangle {
+                    width: 100%;
+                    height: 100%;
+                    background: transparent;
+
+                    for pt[idx] in root.usage-points: Text {
+                        visible: pt.label != "";
+                        x: max(0px, min(parent.width - self.width, parent.width * pt.x-frac - self.width / 2));
+                        y: 0;
+                        text: pt.label;
+                        font-size: Theme.font-xs;
+                        font-weight: idx == root.hovered-index ? 600 : 400;
+                        color: idx == root.hovered-index ? Theme.text-primary : Theme.text-muted;
+                    }
                 }
             }
         }

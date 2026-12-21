@@ -1,5 +1,5 @@
 mod burn_chart;
-mod quota;
+pub(super) mod quota;
 
 use self::quota::{ChatQuotaTotals, format_quota_badge, summarize_chat_quota};
 
@@ -31,6 +31,7 @@ impl State {
 
         window.set_chat_selected_index(selected_idx as i32);
         window.set_chat_chart_range(self.chat_range.to_index());
+        window.set_chat_chart_show_usage(self.chat_chart_show_usage);
 
         let chat_colors = self.render_chat_burn_chart(window, &summaries, selected_idx, now);
         let chat_quota = summarize_chat_quota(&self.data.estimates);

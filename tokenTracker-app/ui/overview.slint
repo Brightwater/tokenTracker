@@ -18,6 +18,7 @@ export struct RecentChatRow {
     last-active: string,
     activity: string,
     is-live: bool,
+    quota-burn: string,
     tokens: string,
     usd: string,
     chat-index: int,
@@ -64,6 +65,7 @@ export component OverviewView inherits ScrollView {
     VerticalLayout {
         padding: Theme.space-lg;
         spacing: Theme.space-md;
+        alignment: start;
 
         // Top KPI Row
         HorizontalLayout {
@@ -150,11 +152,25 @@ export component OverviewView inherits ScrollView {
                 padding: Theme.space-md;
                 spacing: Theme.space-sm;
 
-                Text {
-                    text: "Recently Active Chats";
-                    font-size: Theme.font-md;
-                    font-weight: 600;
-                    color: Theme.text-primary;
+                HorizontalLayout {
+                    spacing: Theme.space-sm;
+
+                    Text {
+                        text: "Recently Active Chats";
+                        font-size: Theme.font-md;
+                        font-weight: 600;
+                        color: Theme.text-primary;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: "5hr/week";
+                        font-size: Theme.font-xs;
+                        font-weight: 500;
+                        color: Theme.accent;
+                        vertical-alignment: center;
+                    }
                 }
 
                 if root.recent-chats.length == 0: Text {
@@ -201,6 +217,14 @@ export component OverviewView inherits ScrollView {
                             text: row.last-active;
                             font-size: Theme.font-xs;
                             color: Theme.text-secondary;
+                            vertical-alignment: center;
+                        }
+
+                        if row.quota-burn != "": Text {
+                            text: row.quota-burn;
+                            font-size: Theme.font-xs;
+                            font-weight: 500;
+                            color: Theme.accent;
                             vertical-alignment: center;
                         }
 

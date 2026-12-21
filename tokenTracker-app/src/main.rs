@@ -115,13 +115,13 @@ fn main() -> Result<(), slint::PlatformError> {
             idx,
         )));
     });
-    let on_chat_resize = apply_action.clone();
+    let on_chat_mode = apply_action.clone();
+    window.on_toggle_chat_chart_mode(move |usage| {
+        on_chat_mode(view::Action::ToggleChatChartMode(usage));
+    });
+    let on_chat_resize = apply_action;
     window.on_chat_chart_resized(move |w, h| {
         on_chat_resize(view::Action::ResizeChatChart(w, h));
-    });
-    let on_chat_quota_resize = apply_action;
-    window.on_chat_detail_quota_chart_resized(move |w, h| {
-        on_chat_quota_resize(view::Action::ResizeChatQuotaChart(w, h));
     });
 
     wire_preferences(&window, &prefs, &state);

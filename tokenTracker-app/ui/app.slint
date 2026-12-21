@@ -169,6 +169,7 @@ export component AppWindow inherits Window {
     in property <int> chat-selected-index: 0;
     in property <int> chat-sort-mode: 0;
     in property <int> chat-chart-range: 1;
+    in property <bool> chat-chart-show-usage: false;
     in property <string> chat-chart-subtitle: "";
     in property <[ChatLegendItem]> chat-chart-legend: [];
     in property <image> chat-chart-image;
@@ -239,8 +240,8 @@ export component AppWindow inherits Window {
     callback open-chat-from-overview(int);
     callback set-chat-sort(int);
     callback select-chat-range(int);
+    callback toggle-chat-chart-mode(bool);
     callback chat-chart-resized(int, int);
-    callback chat-detail-quota-chart-resized(int, int);
     callback connect(string, string);
     callback set-theme(int);
     callback set-scale(float);
@@ -500,6 +501,7 @@ export component AppWindow inherits Window {
                 selected-index: root.chat-selected-index;
                 sort-mode: root.chat-sort-mode;
                 chart-range: root.chat-chart-range;
+                chart-show-usage: root.chat-chart-show-usage;
                 chart-subtitle: root.chat-chart-subtitle;
                 chart-legend: root.chat-chart-legend;
                 chart-image: root.chat-chart-image;
@@ -527,8 +529,8 @@ export component AppWindow inherits Window {
                 select-chat(idx) => { root.select-chat(idx); }
                 set-sort(mode) => { root.set-chat-sort(mode); }
                 select-chart-range(r) => { root.select-chat-range(r); }
+                toggle-chart-mode(usage) => { root.toggle-chat-chart-mode(usage); }
                 chart-resized(w, h) => { root.chat-chart-resized(w, h); }
-                detail-quota-chart-resized(w, h) => { root.chat-detail-quota-chart-resized(w, h); }
             }
 
             if root.active-page == 3: SettingsView {

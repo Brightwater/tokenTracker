@@ -1,13 +1,17 @@
 use super::super::{
     State, TimeRange,
     buckets::{BucketTotals, ChatSummary},
-    cache_rate_text, chat_name, compact, format_reset, format_usd, format_usd_exact, list,
-    relative_time, token_split_text,
+    cache_rate_text, chat_name,
+    chats::quota::{format_quota_badge, summarize_chat_quota},
+    compact, format_reset, format_usd, format_usd_exact, list, relative_time, token_split_text,
 };
 use crate::{AppWindow, HeatmapCell, RecentChatRow, SparkBar};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use token_tracker_protocol::{Tokens, dashboard::ChatId};
+use token_tracker_protocol::{
+    Tokens,
+    dashboard::{ChatId, QuotaEstimate},
+};
 
 /// Subscriptions with quota readings within this window take priority as the current subscription.
 const RECENT_SUB_WINDOW_HOURS: i64 = 24;
@@ -271,12 +275,18 @@ pub(super) fn render_cache_card(window: &AppWindow, period_tokens: Tokens) {
 /// Builds the top 5 most recently active chat rows for the Overview quick-jump card.
 pub(super) fn build_recent_chats(
     grouped_chats: &[ChatSummary<'_>],
+    estimates: &[QuotaEstimate],
     now: DateTime<Utc>,
 ) -> (Vec<ChatId>, Vec<RecentChatRow>) {
+    let chat_quota = summarize_chat_quota(estimates);
     let mut ids = Vec::new();
     let mut rows = Vec::new();
     for (idx, chat) in grouped_chats.iter().take(5).enumerate() {
         ids.push(chat.id.clone());
+        let quota_burn = chat_quota
+            .get(chat.id)
+            .map(format_quota_badge)
+            .unwrap_or_default();
         rows.push(RecentChatRow {
             title: chat_name(chat.id, chat.title).into(),
             meta: format!(
@@ -291,6 +301,7 @@ pub(super) fn build_recent_chats(
                 "".into()
             },
             is_live: chat.is_live,
+            quota_burn: quota_burn.into(),
             tokens: compact(chat.tokens.total()).into(),
             usd: format_usd(chat.usd).into(),
             chat_index: idx as i32,

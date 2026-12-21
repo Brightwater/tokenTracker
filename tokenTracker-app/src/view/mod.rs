@@ -103,8 +103,8 @@ pub enum Action {
     OpenChatFromOverview(i32),
     SetChatSort(ChatSort),
     SelectChatRange(TimeRange),
+    ToggleChatChartMode(bool),
     ResizeChatChart(i32, i32),
-    ResizeChatQuotaChart(i32, i32),
 }
 
 /// UI-thread state holding the latest dashboard snapshot and active selections.
@@ -120,8 +120,8 @@ pub struct State {
     pub sub_trend_chart_size: (u32, u32),
     pub chat_sort: ChatSort,
     pub chat_range: TimeRange,
+    pub chat_chart_show_usage: bool,
     pub chat_chart_size: (u32, u32),
-    pub chat_quota_chart_size: (u32, u32),
     pub selected_chat: Option<ChatId>,
     pub ordered_chats: Vec<ChatId>,
     pub recent_chats: Vec<ChatId>,
@@ -142,8 +142,8 @@ impl State {
             sub_trend_chart_size: (560, 196),
             chat_sort: ChatSort::Recent,
             chat_range: TimeRange::Week,
+            chat_chart_show_usage: false,
             chat_chart_size: (820, 152),
-            chat_quota_chart_size: (360, 184),
             selected_chat: None,
             ordered_chats: Vec::new(),
             recent_chats: Vec::new(),
@@ -217,11 +217,12 @@ impl State {
                 };
                 window.set_chat_chart_range(self.chat_range.to_index());
             }
+            Action::ToggleChatChartMode(show_usage) => {
+                self.chat_chart_show_usage = show_usage;
+                window.set_chat_chart_show_usage(show_usage);
+            }
             Action::ResizeChatChart(w, h) => {
                 return update_chart_size(&mut self.chat_chart_size, w, h);
-            }
-            Action::ResizeChatQuotaChart(w, h) => {
-                return update_chart_size(&mut self.chat_quota_chart_size, w, h);
             }
         }
         true

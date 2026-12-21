@@ -3,7 +3,7 @@ use crate::{
     view::{
         State, TimeRange,
         buckets::{ChatSummary, format_bucket_labels, physical_chart_size, time_bucket_spec},
-        list, trend_chart,
+        chat_name, list, trend_chart,
     },
 };
 use chrono::{DateTime, Utc};
@@ -13,7 +13,7 @@ use token_tracker_protocol::dashboard::{ChatId, QuotaEstimate};
 
 /// Cumulative 30-day quota percentage points burned by a single chat, split by window horizon.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
-pub(super) struct ChatQuotaTotals {
+pub(in crate::view) struct ChatQuotaTotals {
     pub five_h: Option<f64>,
     pub weekly: Option<f64>,
 }
@@ -71,7 +71,7 @@ fn include_estimate<'a>(
 }
 
 /// Aggregates cumulative 30-day 5h and weekly quota burn totals for every attributed chat.
-pub(super) fn summarize_chat_quota(
+pub(in crate::view) fn summarize_chat_quota(
     estimates: &[QuotaEstimate],
 ) -> HashMap<&ChatId, ChatQuotaTotals> {
     let primaries = primary_quota_groups(estimates);
@@ -106,16 +106,16 @@ fn format_compact_percent(value: f64) -> String {
     }
 }
 
-/// Formats cumulative 30-day chat quota burn as `x%5h/y%week` (or a single window if only one exists).
-pub(super) fn format_quota_badge(totals: &ChatQuotaTotals) -> String {
+/// Formats cumulative 30-day chat quota burn as `x%/y%` (`5hr/week`), using `—` for an absent window.
+pub(in crate::view) fn format_quota_badge(totals: &ChatQuotaTotals) -> String {
     match (totals.five_h, totals.weekly) {
         (Some(five_h), Some(weekly)) => format!(
-            "{}5h/{}week",
+            "{}/{}",
             format_compact_percent(five_h),
             format_compact_percent(weekly),
         ),
-        (Some(five_h), None) => format!("{}5h", format_compact_percent(five_h)),
-        (None, Some(weekly)) => format!("{}week", format_compact_percent(weekly)),
+        (Some(five_h), None) => format!("{}/—", format_compact_percent(five_h)),
+        (None, Some(weekly)) => format!("—/{}", format_compact_percent(weekly)),
         (None, None) => String::new(),
     }
 }
@@ -240,7 +240,7 @@ impl State {
             });
         }
 
-        let (phys_w, phys_h, dpr) = physical_chart_size(window, self.chat_quota_chart_size);
+        let (phys_w, phys_h, dpr) = physical_chart_size(window, self.chat_chart_size);
         let theme_mode = Theme::get(window).get_mode();
         let image = trend_chart::render_dual_line_image(
             &primary_coords,
@@ -256,12 +256,13 @@ impl State {
             TimeRange::Week => "6h % burned",
             TimeRange::Month | TimeRange::All => "daily % burned",
         };
+        let title = chat_name(sel.id, sel.title);
         let total_badge = totals.map(format_quota_badge).unwrap_or_default();
         let subtitle = if total_badge.is_empty() {
-            format!("{} · {bucket_desc}", effective_range.label())
+            format!("{title} · {} · {bucket_desc}", effective_range.label())
         } else {
             format!(
-                "{} · {bucket_desc} · 30d: {total_badge}",
+                "{title} · {} · {bucket_desc} · 30d (5hr/week): {total_badge}",
                 effective_range.label()
             )
         };
@@ -333,12 +334,12 @@ mod tests {
         let a = summary.get(&chat_a).expect("chat_a totals");
         assert!((a.five_h.unwrap() - 12.5).abs() < 1e-9);
         assert!((a.weekly.unwrap() - 3.0).abs() < 1e-9);
-        assert_eq!(format_quota_badge(a), "12%5h/3%week");
+        assert_eq!(format_quota_badge(a), "12%/3%");
 
         let b = summary.get(&chat_b).expect("chat_b totals");
         assert_eq!(b.five_h, None);
         assert!((b.weekly.unwrap() - 0.6).abs() < 1e-9);
-        assert_eq!(format_quota_badge(b), "0.6%week");
+        assert_eq!(format_quota_badge(b), "—/0.6%");
 
         assert_eq!(format_quota_badge(&ChatQuotaTotals::default()), "");
     }
