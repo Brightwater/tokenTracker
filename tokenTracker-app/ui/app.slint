@@ -187,6 +187,12 @@ export component AppWindow inherits Window {
     in property <string> chat-detail-cache-note: "";
     in property <string> chat-detail-messages: "0";
     in property <[ChatModelDetail]> chat-detail-models: [];
+    in property <string> chat-detail-quota-primary-label: "";
+    in property <string> chat-detail-quota-secondary-label: "";
+    in property <string> chat-detail-quota-subtitle: "";
+    in property <image> chat-detail-quota-image;
+    in property <[DualLinePoint]> chat-detail-quota-points: [];
+    in property <[string]> chat-detail-quota-y-ticks: [];
 
     // Settings properties
     in-out property <string> saved-host: "";
@@ -234,6 +240,7 @@ export component AppWindow inherits Window {
     callback set-chat-sort(int);
     callback select-chat-range(int);
     callback chat-chart-resized(int, int);
+    callback chat-detail-quota-chart-resized(int, int);
     callback connect(string, string);
     callback set-theme(int);
     callback set-scale(float);
@@ -511,10 +518,17 @@ export component AppWindow inherits Window {
                 detail-cache-note: root.chat-detail-cache-note;
                 detail-messages: root.chat-detail-messages;
                 detail-models: root.chat-detail-models;
+                detail-quota-primary-label: root.chat-detail-quota-primary-label;
+                detail-quota-secondary-label: root.chat-detail-quota-secondary-label;
+                detail-quota-subtitle: root.chat-detail-quota-subtitle;
+                detail-quota-image: root.chat-detail-quota-image;
+                detail-quota-points: root.chat-detail-quota-points;
+                detail-quota-y-ticks: root.chat-detail-quota-y-ticks;
                 select-chat(idx) => { root.select-chat(idx); }
                 set-sort(mode) => { root.set-chat-sort(mode); }
                 select-chart-range(r) => { root.select-chat-range(r); }
                 chart-resized(w, h) => { root.chat-chart-resized(w, h); }
+                detail-quota-chart-resized(w, h) => { root.chat-detail-quota-chart-resized(w, h); }
             }
 
             if root.active-page == 3: SettingsView {

@@ -23,6 +23,7 @@ struct QuotaBucket {
     burn: f64,
     used: f64,
     latest_time_ms: i64,
+    reset_ms: Option<i64>,
 }
 
 impl State {
@@ -90,59 +91,72 @@ impl State {
         let mut cum_primary_coords = Vec::new();
         let mut cum_secondary_coords = Vec::new();
 
+        let has_primary = !primary_map.is_empty();
+        let has_secondary = !secondary_map.is_empty();
+        let mut last_primary_cum =
+            primary.and_then(|(_, pts)| latest_reading_before(pts, first_bucket));
+        let mut last_secondary_cum =
+            secondary.and_then(|(_, pts)| latest_reading_before(pts, first_bucket));
+
         for idx in 0..bucket_count {
             let b_ms = first_bucket + idx as i64 * bucket_ms;
+            let bucket_end_ms = b_ms + bucket_ms;
             let (label, full_date) =
                 format_bucket_labels(b_ms, self.sub_range, idx, bucket_count, stride);
             let p_bucket = primary_map.get(&b_ms);
             let s_bucket = secondary_map.get(&b_ms);
             let (x_frac, _) = trend_chart::point_coords(idx, bucket_count, 0.0, 1.0);
 
-            let burn_y1 = p_bucket.map(|b| {
-                let (_, y) = trend_chart::point_coords(idx, bucket_count, b.burn, burn_y_max);
+            // Zero-fill idle buckets on Quota Burn so gaps drop to 0% instead of bridging diagonally.
+            let (burn_y1, burn_p_text) = if has_primary {
+                let burn = p_bucket.map(|b| b.burn).unwrap_or(0.0);
+                let (_, y) = trend_chart::point_coords(idx, bucket_count, burn, burn_y_max);
                 burn_primary_coords.push((x_frac, y));
-                y
-            });
-            let burn_y2 = s_bucket.map(|b| {
-                let (_, y) = trend_chart::point_coords(idx, bucket_count, b.burn, burn_y_max);
+                (y, format!("{burn:.1}%"))
+            } else {
+                (-1.0, String::new())
+            };
+            let (burn_y2, burn_s_text) = if has_secondary {
+                let burn = s_bucket.map(|b| b.burn).unwrap_or(0.0);
+                let (_, y) = trend_chart::point_coords(idx, bucket_count, burn, burn_y_max);
                 burn_secondary_coords.push((x_frac, y));
-                y
-            });
+                (y, format!("{burn:.1}%"))
+            } else {
+                (-1.0, String::new())
+            };
             burn_points.push(DualLinePoint {
                 label: label.clone().into(),
                 full_date: full_date.clone().into(),
-                primary_text: p_bucket
-                    .map(|b| format!("{:.1}%", b.burn))
-                    .unwrap_or_default()
-                    .into(),
-                secondary_text: s_bucket
-                    .map(|b| format!("{:.1}%", b.burn))
-                    .unwrap_or_default()
-                    .into(),
+                primary_text: burn_p_text.into(),
+                secondary_text: burn_s_text.into(),
                 x_frac,
-                y1_frac: burn_y1.unwrap_or(-1.0),
-                y2_frac: burn_y2.unwrap_or(-1.0),
+                y1_frac: burn_y1,
+                y2_frac: burn_y2,
             });
 
-            let cum_y1 = p_bucket.map(|b| {
-                let (_, y) = trend_chart::point_coords(idx, bucket_count, b.used, cum_y_max);
+            // Carry cumulative % flat across idle buckets and drop to 0% once the window resets.
+            let p_cum = resolve_cumulative_bucket(p_bucket, &mut last_primary_cum, bucket_end_ms);
+            let s_cum = resolve_cumulative_bucket(s_bucket, &mut last_secondary_cum, bucket_end_ms);
+
+            let cum_y1 = p_cum.map(|used| {
+                let (_, y) = trend_chart::point_coords(idx, bucket_count, used, cum_y_max);
                 cum_primary_coords.push((x_frac, y));
                 y
             });
-            let cum_y2 = s_bucket.map(|b| {
-                let (_, y) = trend_chart::point_coords(idx, bucket_count, b.used, cum_y_max);
+            let cum_y2 = s_cum.map(|used| {
+                let (_, y) = trend_chart::point_coords(idx, bucket_count, used, cum_y_max);
                 cum_secondary_coords.push((x_frac, y));
                 y
             });
             cum_points.push(DualLinePoint {
                 label: label.into(),
                 full_date: full_date.into(),
-                primary_text: p_bucket
-                    .map(|b| format!("{:.1}%", b.used))
+                primary_text: p_cum
+                    .map(|used| format!("{used:.1}%"))
                     .unwrap_or_default()
                     .into(),
-                secondary_text: s_bucket
-                    .map(|b| format!("{:.1}%", b.used))
+                secondary_text: s_cum
+                    .map(|used| format!("{used:.1}%"))
                     .unwrap_or_default()
                     .into(),
                 x_frac,
@@ -454,15 +468,45 @@ fn aggregate_quota_buckets(
             burn: 0.0,
             used: pt.used,
             latest_time_ms: pt.time_ms,
+            reset_ms: pt.reset_ms,
         });
         entry.burn += step_burn;
         if pt.time_ms >= entry.latest_time_ms {
             entry.latest_time_ms = pt.time_ms;
             entry.used = pt.used;
+            entry.reset_ms = pt.reset_ms;
         }
     }
 
     buckets
+}
+
+/// Finds the latest `(used, reset_ms)` reading strictly before `before_ms` to seed cumulative carry-forward.
+fn latest_reading_before(points: &[&QuotaPoint], before_ms: i64) -> Option<(f64, Option<i64>)> {
+    points
+        .iter()
+        .filter(|p| p.time_ms < before_ms)
+        .max_by_key(|p| p.time_ms)
+        .map(|p| (p.used, p.reset_ms))
+}
+
+/// Resolves one bucket's cumulative `% used`, carrying forward flat while in-window and dropping to `0%` after reset.
+fn resolve_cumulative_bucket(
+    bucket: Option<&QuotaBucket>,
+    last_state: &mut Option<(f64, Option<i64>)>,
+    bucket_end_ms: i64,
+) -> Option<f64> {
+    if let Some(b) = bucket {
+        *last_state = Some((b.used, b.reset_ms));
+        return Some(b.used);
+    }
+    let (prev_used, prev_reset) = (*last_state)?;
+    if prev_reset.is_some_and(|reset| bucket_end_ms > reset) {
+        *last_state = Some((0.0, None));
+        Some(0.0)
+    } else {
+        Some(prev_used)
+    }
 }
 
 /// Heuristically associates a chat model row with a subscription tab so token and model breakdowns stay scoped.
@@ -500,4 +544,39 @@ pub(super) fn chat_matches_subscription(
         return model_provider.is_some_and(|p| p.eq_ignore_ascii_case("openai"));
     }
     client.to_ascii_lowercase().contains(&prov_l)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{QuotaBucket, resolve_cumulative_bucket};
+
+    /// Verifies cumulative quota history stays flat across idle buckets in-window and drops to 0% after reset.
+    #[test]
+    fn cumulative_bucket_carries_flat_and_resets_to_zero() {
+        let mut last = None;
+        // Before any sample exists, empty buckets remain unset.
+        assert_eq!(resolve_cumulative_bucket(None, &mut last, 1_000), None);
+
+        // Observed 60% usage with window reset at t=5_000.
+        let sample = QuotaBucket {
+            burn: 60.0,
+            used: 60.0,
+            latest_time_ms: 2_000,
+            reset_ms: Some(5_000),
+        };
+        assert_eq!(
+            resolve_cumulative_bucket(Some(&sample), &mut last, 3_000),
+            Some(60.0)
+        );
+
+        // Idle bucket before reset stays flat at 60%.
+        assert_eq!(
+            resolve_cumulative_bucket(None, &mut last, 4_000),
+            Some(60.0)
+        );
+
+        // Idle bucket past reset drops cleanly to 0% and remains 0% on subsequent idle buckets.
+        assert_eq!(resolve_cumulative_bucket(None, &mut last, 6_000), Some(0.0));
+        assert_eq!(resolve_cumulative_bucket(None, &mut last, 7_000), Some(0.0));
+    }
 }

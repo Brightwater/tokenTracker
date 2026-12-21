@@ -1,4 +1,7 @@
 mod burn_chart;
+mod quota;
+
+use self::quota::{ChatQuotaTotals, format_quota_badge, summarize_chat_quota};
 
 use super::{
     ChatSort, State,
@@ -30,8 +33,12 @@ impl State {
         window.set_chat_chart_range(self.chat_range.to_index());
 
         let chat_colors = self.render_chat_burn_chart(window, &summaries, selected_idx, now);
-        render_chat_list(window, &summaries, &chat_colors, now);
-        render_chat_detail(window, summaries.get(selected_idx), &chat_colors, now);
+        let chat_quota = summarize_chat_quota(&self.data.estimates);
+        let selected = summaries.get(selected_idx);
+        let selected_quota = selected.and_then(|s| chat_quota.get(s.id));
+        render_chat_list(window, &summaries, &chat_colors, &chat_quota, now);
+        render_chat_detail(window, selected, &chat_colors, now);
+        self.render_chat_quota_chart(window, selected, selected_quota, now);
     }
 }
 
@@ -65,11 +72,12 @@ fn sort_chat_summaries(summaries: &mut [ChatSummary<'_>], sort: ChatSort) {
     }
 }
 
-/// Populates the left-hand conversation list rows with chart color dots and live activity tags.
+/// Populates the left-hand conversation list rows with chart color dots, quota burn badges, and live activity tags.
 fn render_chat_list(
     window: &AppWindow,
     summaries: &[ChatSummary<'_>],
     chat_colors: &HashMap<ChatId, Color>,
+    chat_quota: &HashMap<&ChatId, ChatQuotaTotals>,
     now: DateTime<Utc>,
 ) {
     let max_tokens = summaries
@@ -83,6 +91,10 @@ fn render_chat_list(
         .iter()
         .map(|s| {
             let color = chat_colors.get(s.id).copied();
+            let quota_burn = chat_quota
+                .get(s.id)
+                .map(format_quota_badge)
+                .unwrap_or_default();
             ChatListRow {
                 title: chat_name(s.id, s.title).into(),
                 collector: s.id.collector.clone().into(),
@@ -91,6 +103,7 @@ fn render_chat_list(
                 last_active: relative_time(s.last_active_ms, now).into(),
                 tokens: compact(s.tokens.total()).into(),
                 usd: format_usd(s.usd).into(),
+                quota_burn: quota_burn.into(),
                 share: (s.tokens.total() as f32 / max_tokens).clamp(0.0, 1.0),
                 has_color: color.is_some(),
                 series_color: color.unwrap_or_default(),
