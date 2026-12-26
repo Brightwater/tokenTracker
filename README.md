@@ -419,7 +419,7 @@ Aggregator schema details live in [tokenTracker-aggregator/data-model.md](tokenT
 
 ## License
 
-Token Tracker is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE) (free to use, copy, modify, and distribute for non-commercial purposes).
+Token Tracker is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE.md) (free to use, copy, modify, and distribute for non-commercial purposes).
 
 The desktop UI is built with [Slint](https://slint.dev) under the Slint Royalty-free Desktop, Mobile, and Web Applications License 2.0:
 
