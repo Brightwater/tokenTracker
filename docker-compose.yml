@@ -1,7 +1,7 @@
 services:
   aggregator:
     # Or use the prebuilt GHCR image instead of building from source:
-    # image: ghcr.io/<your-github-username>/tokentracker-aggregator:latest
+    # image: ghcr.io/brightwater/tokentracker-aggregator:latest
     build:
       context: .
       dockerfile: Dockerfile
@@ -15,5 +15,6 @@ services:
       TOKEN_TRACKER_PORT: "8787"
       TOKEN_TRACKER_DATABASE_PATH: "/data/token-tracker.sqlite3"
       RUST_LOG: "tokenTracker_aggregator=info,token_tracker_aggregator=info,warn"
+      MALLOC_ARENA_MAX: "2"
     volumes:
       - ./data:/data

@@ -20,7 +20,6 @@ pub const ANTIGRAVITY_GEMINI_GROUP: &str = "gemini-models";
 /// Canonical Antigravity sub-pool slug for Claude and GPT models.
 pub const ANTIGRAVITY_CLAUDE_GPT_GROUP: &str = "claude-and-gpt-models";
 
-/// Returns true when the chat client harness belongs to Antigravity rather than a standalone CLI.
 pub fn is_antigravity_client(client: &str) -> bool {
     matches!(
         client.to_ascii_lowercase().as_str(),
@@ -28,7 +27,6 @@ pub fn is_antigravity_client(client: &str) -> bool {
     )
 }
 
-/// Maps an Antigravity chat model to its quota pool slug, or `None` when the model family is unknown.
 pub fn antigravity_model_group(model: &str, model_provider: Option<&str>) -> Option<&'static str> {
     let model_lower = model.to_ascii_lowercase();
     let provider_lower = model_provider.unwrap_or_default().to_ascii_lowercase();
@@ -45,7 +43,6 @@ pub fn antigravity_model_group(model: &str, model_provider: Option<&str>) -> Opt
     }
 }
 
-/// Matches a standalone chat client harness to a lowercase subscription quota provider name.
 pub fn client_matches_provider(client: &str, provider_lower: &str) -> bool {
     let client_lower = client.to_ascii_lowercase();
     if client_lower == provider_lower {
@@ -164,7 +161,6 @@ pub struct Tokens {
 }
 
 impl Tokens {
-    /// Returns the sum across all five additive token categories.
     pub fn total(self) -> i64 {
         self.input + self.output + self.cache_read + self.cache_write + self.reasoning
     }

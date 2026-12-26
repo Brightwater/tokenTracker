@@ -31,7 +31,6 @@ pub fn chat_series_rgb(theme_mode: i32, slot: usize) -> (u8, u8, u8) {
     table[slot % table.len()]
 }
 
-/// Selects chart stroke, glow, gradient, and marker-ring colors matching `Theme.mode`.
 pub(super) fn palette_for(theme_mode: i32, is_usd: bool) -> ChartPalette {
     let (r, g, b) = match (theme_mode, is_usd) {
         (0, true) => (43, 110, 83),    // Light USD: #2b6e53
@@ -52,7 +51,6 @@ pub(super) fn palette_for(theme_mode: i32, is_usd: bool) -> ChartPalette {
     }
 }
 
-/// Selects contrasting warm amber colors for the secondary line in dual-line quota charts.
 pub(super) fn palette_secondary(theme_mode: i32) -> ChartPalette {
     let (r, g, b) = match theme_mode {
         0 => (184, 107, 26), // Light: Theme.warn #b86b1a
@@ -70,7 +68,6 @@ pub(super) fn palette_secondary(theme_mode: i32) -> ChartPalette {
     }
 }
 
-/// Builds a `ChartPalette` from an arbitrary RGB color and line alpha matching `Theme.mode`.
 pub(super) fn palette_from_rgb(
     theme_mode: i32,
     (r, g, b): (u8, u8, u8),

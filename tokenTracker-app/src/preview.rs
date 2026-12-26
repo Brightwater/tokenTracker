@@ -16,7 +16,6 @@ struct PreviewPlatform {
 }
 
 impl Platform for PreviewPlatform {
-    /// Returns the single offscreen software window adapter.
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
         Ok(self.window.clone())
     }
@@ -132,7 +131,6 @@ pub fn render_all(out_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Fetches a live dashboard snapshot from the configured aggregator for realistic previews.
 fn fetch_live_dashboard(base: &str) -> Option<Dashboard> {
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(5))
@@ -148,7 +146,6 @@ fn fetch_live_dashboard(base: &str) -> Option<Dashboard> {
         .ok()
 }
 
-/// Writes an RGB8 pixel buffer to a binary PPM (P6) image file.
 fn write_ppm(
     path: &Path,
     width: u32,

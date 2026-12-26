@@ -3,7 +3,6 @@ use crate::{AppWindow, CollectorRow};
 use chrono::{DateTime, Utc};
 
 impl State {
-    /// Populates the Settings collector health list and sidebar online/offline summary.
     pub(super) fn render_settings(&self, window: &AppWindow, now: DateTime<Utc>) {
         let total = self.data.collector_statuses.len();
         let online_count = self

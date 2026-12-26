@@ -67,7 +67,6 @@ pub fn extract_from_session(path: &Path) -> Option<String> {
     None
 }
 
-/// Extracts the first non-empty text string from a Claude Code message content field.
 fn extract_user_text(content: Option<&serde_json::Value>) -> Option<&str> {
     let value = content?;
     if let Some(text) = value.as_str() {
@@ -85,7 +84,6 @@ fn extract_user_text(content: Option<&serde_json::Value>) -> Option<&str> {
     })
 }
 
-/// Skips Claude Code internal slash-command metadata lines that precede real user prompts.
 fn is_claude_command_wrapper(text: &str) -> bool {
     let trimmed = text.trim_start();
     trimmed.starts_with("<command-name>")

@@ -27,7 +27,6 @@ pub struct LocalCollectorController {
     aggregator_running_in_app: Arc<AtomicBool>,
 }
 
-/// Returns the default SQLite path used by the bundled local aggregator.
 pub fn local_aggregator_db_path() -> Result<PathBuf, String> {
     let base = dirs::data_local_dir()
         .or_else(dirs::config_dir)
@@ -37,7 +36,6 @@ pub fn local_aggregator_db_path() -> Result<PathBuf, String> {
     Ok(dir.join("usage.sqlite3"))
 }
 
-/// Returns the exclusive lockfile path for the bundled local aggregator.
 fn aggregator_lock_path() -> Result<PathBuf, String> {
     let dir = dirs::config_dir()
         .ok_or_else(|| "user configuration directory is unavailable".to_owned())?
@@ -67,7 +65,6 @@ fn try_acquire_aggregator_lock() -> Result<Option<File>, String> {
     }
 }
 
-/// Returns `true` when another process currently holds the local aggregator lock.
 fn is_aggregator_lock_held() -> bool {
     matches!(try_acquire_aggregator_lock(), Ok(None))
 }
@@ -91,7 +88,6 @@ pub fn run_local_aggregator_foreground() -> Result<(), Box<dyn std::error::Error
 }
 
 impl LocalCollectorController {
-    /// Creates an idle controller with neither in-app collector nor aggregator running.
     pub fn new() -> Self {
         Self {
             collector_stop: None,
@@ -199,7 +195,6 @@ impl LocalCollectorController {
             .store(false, Ordering::Relaxed);
     }
 
-    /// Reads local collector, local aggregator, and Antigravity statusline state and updates Settings.
     pub fn sync_to_window(&self, window: &AppWindow, collector_pref: bool, aggregator_pref: bool) {
         let status = setup::inspect_status();
         let in_app_collector = self.collector_running_in_app.load(Ordering::Relaxed);
@@ -273,7 +268,6 @@ impl LocalCollectorController {
 }
 
 impl Drop for LocalCollectorController {
-    /// Ensures both in-app background threads receive stop signals when the app exits.
     fn drop(&mut self) {
         if let Some(stop) = self.collector_stop.take() {
             stop.store(true, Ordering::Relaxed);

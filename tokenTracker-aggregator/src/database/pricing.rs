@@ -10,7 +10,6 @@ macro_rules! pricing_sql {
     };
 }
 
-/// Upserts a full batch of model pricing rows inside one SQLite write transaction.
 pub async fn upsert_prices(pool: &SqlitePool, prices: &[ModelPrice]) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin_with(BEGIN_IMMEDIATE_SQL).await?;
     for price in prices {
@@ -28,13 +27,11 @@ pub async fn upsert_prices(pool: &SqlitePool, prices: &[ModelPrice]) -> Result<(
     tx.commit().await
 }
 
-/// Returns all cached model prices ordered by model name from the pool.
 pub async fn list_prices(pool: &SqlitePool) -> Result<Vec<ModelPrice>, sqlx::Error> {
     let mut conn = pool.acquire().await?;
     list_prices_on(&mut conn).await
 }
 
-/// Returns all cached model prices using an existing database connection or transaction.
 pub(crate) async fn list_prices_on(
     db: &mut SqliteConnection,
 ) -> Result<Vec<ModelPrice>, sqlx::Error> {

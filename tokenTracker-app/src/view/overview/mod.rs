@@ -14,7 +14,6 @@ use chrono::{DateTime, Local, Utc};
 use slint::ComponentHandle;
 
 impl State {
-    /// Populates all Overview KPIs, trend chart, heatmap, top models, and recent chats.
     pub(super) fn render_overview(&mut self, window: &AppWindow, now: DateTime<Utc>) {
         window.set_ov_period_label(self.range.label().into());
 
@@ -39,7 +38,6 @@ impl State {
         window.set_ov_recent_chats(list(recent_rows));
     }
 
-    /// Rasterizes and binds the main Usage Trend chart for the selected Overview time range.
     fn render_overview_trend_chart(&self, window: &AppWindow, series: &[TrendBucket]) {
         let theme_mode = window.global::<Theme>().get_mode();
         let (phys_w, phys_h, dpr) = physical_chart_size(window, self.chart_logical_size);

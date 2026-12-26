@@ -18,7 +18,6 @@ struct CodexPayload {
     arguments: Option<serde_json::Value>,
 }
 
-/// Extracts live activity from the tail of a Codex CLI rollout JSONL file.
 pub fn detect(path: &Path) -> Option<String> {
     let lines = read_tail_lines(path)?;
     for line in lines.iter().rev() {
@@ -55,7 +54,6 @@ pub fn detect(path: &Path) -> Option<String> {
     None
 }
 
-/// Parses Codex tool arguments (either a JSON string or JSON object) to find a target file path.
 fn extract_codex_target(args: Option<&serde_json::Value>) -> Option<String> {
     let args = args?;
     if let Some(raw_str) = args.as_str() {

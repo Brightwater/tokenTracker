@@ -1,6 +1,5 @@
 use token_tracker_app::preferences::{self, UiPreferences};
 
-/// Verifies round-trip serialization, clamping, and unknown-key tolerance for saved UI preferences.
 #[test]
 fn parses_and_clamps_saved_ui_preferences() {
     let saved = UiPreferences {

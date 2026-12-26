@@ -53,7 +53,6 @@ pub fn read_tail_lines(path: &Path, max_bytes: u64) -> Option<Vec<String>> {
     if lines.is_empty() { None } else { Some(lines) }
 }
 
-/// Resolves Codex CLI's home directory from `CODEX_HOME`, falling back to `~/.codex`.
 pub fn codex_home_dir() -> Option<PathBuf> {
     if let Ok(dir) = env::var("CODEX_HOME")
         && !dir.trim().is_empty()

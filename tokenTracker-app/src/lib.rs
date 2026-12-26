@@ -7,7 +7,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Resolves a file inside the desktop user's `token-tracker` platform configuration directory.
 pub(crate) fn config_file_path(filename: &str) -> Result<PathBuf, String> {
     dirs::config_dir()
         .map(|p| p.join("token-tracker").join(filename))

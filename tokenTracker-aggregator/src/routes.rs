@@ -24,7 +24,6 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Creates application state for a database pool with empty heartbeat and live activity tables.
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
@@ -33,7 +32,6 @@ impl AppState {
         }
     }
 
-    /// Records the current UTC millisecond timestamp as the last contact time for one collector.
     pub fn record_collector_seen(&self, collector_id: &str) {
         let now_ms = crate::current_time_ms();
         if let Ok(mut seen) = self.collector_seen.write() {
@@ -41,7 +39,6 @@ impl AppState {
         }
     }
 
-    /// Returns a snapshot copy of all in-memory collector heartbeat timestamps.
     pub fn collector_seen_snapshot(&self) -> HashMap<String, i64> {
         self.collector_seen
             .read()
@@ -92,13 +89,11 @@ impl AppState {
 }
 
 impl FromRef<AppState> for SqlitePool {
-    /// Extracts the SQLite pool for handlers that do not inspect collector heartbeat state.
     fn from_ref(state: &AppState) -> Self {
         state.pool.clone()
     }
 }
 
-/// Builds the HTTP routes with a shared database connection pool and heartbeat tracker.
 pub fn router(pool: SqlitePool) -> Router {
     let state = AppState::new(pool);
     Router::new()
@@ -118,7 +113,6 @@ pub fn router(pool: SqlitePool) -> Router {
         .with_state(state)
 }
 
-/// Reports whether the service can complete a database query.
 async fn health(State(pool): State<SqlitePool>) -> Result<&'static str, StatusCode> {
     crate::database::health_check(&pool)
         .await

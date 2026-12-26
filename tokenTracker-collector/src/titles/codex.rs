@@ -68,7 +68,6 @@ pub fn lookup_index_title<'a>(
     None
 }
 
-/// Extracts a fallback title from the first user prompt in a Codex `rollout-*.jsonl` file.
 pub fn extract_from_rollout(path: &Path) -> Option<String> {
     let lines = read_head_lines(path)?;
     for line in lines {
@@ -98,7 +97,6 @@ pub fn extract_from_rollout(path: &Path) -> Option<String> {
     None
 }
 
-/// Pulls the first text string out of a Codex message content value (either string or content-block array).
 fn extract_content_text(content: Option<&serde_json::Value>) -> Option<&str> {
     let value = content?;
     if let Some(text) = value.as_str() {
@@ -111,7 +109,6 @@ fn extract_content_text(content: Option<&serde_json::Value>) -> Option<&str> {
     })
 }
 
-/// Skips Codex's injected environment/instruction wrapper blocks when scanning `response_item` messages.
 fn is_codex_boilerplate(text: &str) -> bool {
     let trimmed = text.trim_start();
     trimmed.starts_with("<environment_context>")

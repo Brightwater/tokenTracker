@@ -15,7 +15,6 @@ use token_tracker_protocol::dashboard::ChatId;
 const MAX_PLOTTED_CHATS: usize = 6;
 
 impl State {
-    /// Builds and renders the multi-chat token burn chart, returning each plotted chat's assigned color.
     pub(super) fn render_chat_burn_chart(
         &self,
         window: &AppWindow,
@@ -234,7 +233,6 @@ impl State {
     }
 }
 
-/// Formats a compact legend label (`title (tokens)` or `client · short-id (tokens)`) so all 6 pills stay readable.
 fn short_chat_legend_label(id: &ChatId, title: Option<&str>, tokens: i64) -> String {
     if let Some(title) = title.map(str::trim).filter(|s| !s.is_empty()) {
         let mut chars = title.chars();

@@ -27,7 +27,6 @@ struct QuotaBucket {
 }
 
 impl State {
-    /// Builds and renders the dual-line Quota Burn and Quota % History charts.
     pub(super) fn render_subscription_quota_charts(
         &self,
         window: &AppWindow,
@@ -202,7 +201,6 @@ impl State {
         window.set_sub_cum_y_ticks(list(cum_y_ticks));
     }
 
-    /// Builds and renders the Subscription Token Usage chart (Tokens / API $) for the active subscription.
     pub(super) fn render_subscription_trend_chart(
         &self,
         window: &AppWindow,
@@ -258,7 +256,6 @@ impl State {
         window.set_sub_trend_y_ticks(list(y_ticks));
     }
 
-    /// Aggregates the last 24 hours of live activity matching `active` into hourly trend buckets.
     fn build_subscription_day_series(
         &self,
         active: &SubscriptionKey,
@@ -287,7 +284,6 @@ impl State {
         hourly_buckets_to_series(hourly)
     }
 
-    /// Aggregates completed daily rows and live today activity matching `active` into daily trend buckets.
     fn build_subscription_days_series(
         &self,
         active: &SubscriptionKey,
@@ -419,7 +415,6 @@ impl State {
     }
 }
 
-/// Orders quota windows so short-horizon windows (e.g. 5h) appear before weekly windows.
 fn window_sort_rank(name: &str) -> (u8, String) {
     let lower = name.to_lowercase();
     let rank = if lower.contains("5h") || lower.contains("hour") {
@@ -509,7 +504,6 @@ fn resolve_cumulative_bucket(
     }
 }
 
-/// Heuristically associates a chat model row with a subscription tab so token and model breakdowns stay scoped.
 pub(super) fn chat_matches_subscription(
     client: &str,
     model: &str,
@@ -550,7 +544,6 @@ pub(super) fn chat_matches_subscription(
 mod tests {
     use super::{QuotaBucket, resolve_cumulative_bucket};
 
-    /// Verifies cumulative quota history stays flat across idle buckets in-window and drops to 0% after reset.
     #[test]
     fn cumulative_bucket_carries_flat_and_resets_to_zero() {
         let mut last = None;

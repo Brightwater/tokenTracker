@@ -53,7 +53,6 @@ impl ChartCanvas {
         })
     }
 
-    /// Maps normalized `[0.0, 1.0]` coordinates into supersampled canvas pixel coordinates.
     fn scale_points(&self, coords: &[(f32, f32)]) -> Vec<(f32, f32)> {
         coords
             .iter()
@@ -61,7 +60,6 @@ impl ChartCanvas {
             .collect()
     }
 
-    /// Downsamples the supersampled canvas into a 1:1 Slint `Image`.
     fn into_image(self) -> Image {
         downsample_to_image(&self.pixmap, self.target_w, self.target_h)
     }
@@ -95,7 +93,6 @@ pub fn render_trend_image(
     canvas.into_image()
 }
 
-/// Rasterizes up to two overlaid smooth line series (e.g. 5h + Weekly quota) at 2x supersampling.
 pub fn render_dual_line_image(
     primary_coords: &[(f32, f32)],
     secondary_coords: &[(f32, f32)],
@@ -139,7 +136,6 @@ pub fn render_dual_line_image(
     canvas.into_image()
 }
 
-/// Rasterizes multiple colored chat burn curves onto one 2x supersampled image, drawing any highlighted chat on top.
 pub fn render_multi_line_image(
     series: &[MultiLineSeries],
     theme_mode: i32,

@@ -6,7 +6,6 @@ use axum::{
 use token_tracker_aggregator::{database, ingest, routes::AppState};
 use token_tracker_protocol::{AccountRef, Batch, Event, ModelUsage, QuotaReading, Tokens, Window};
 
-/// Builds a quota sample with an explicit account for testing database constraints and identity.
 fn sample(percent: f64) -> Event {
     Event::Quota(QuotaReading {
         observed_at_ms: 1000,
@@ -25,7 +24,6 @@ fn sample(percent: f64) -> Event {
     })
 }
 
-/// Exercises gap rejection, concurrent contention, independent collectors, and rollback after a bad event.
 #[tokio::test]
 async fn ingestion_commits_only_next_contiguous_batch() {
     let temp = tempfile::tempdir().unwrap();
@@ -90,7 +88,6 @@ async fn ingestion_commits_only_next_contiguous_batch() {
     assert_eq!(counts, (3, 1));
 }
 
-/// Verifies that only committed Tokscale totals and dates appear in the resume response.
 #[tokio::test]
 async fn resume_tracks_reported_usage() {
     let temp = tempfile::tempdir().unwrap();
@@ -159,7 +156,6 @@ async fn resume_tracks_reported_usage() {
     assert!(remote.completed_days.contains("2026-11-25"));
 }
 
-/// Rejects older incompatible schema versions instead of silently stamping them as current.
 #[tokio::test]
 async fn database_rejects_unsupported_schema_version() {
     let temp = tempfile::tempdir().unwrap();
@@ -175,7 +171,6 @@ async fn database_rejects_unsupported_schema_version() {
     assert!(error.to_string().contains("unsupported schema version 2"));
 }
 
-/// Verifies that an explicit chat account reference resolves to the same account row as quota readings.
 #[tokio::test]
 async fn chat_event_resolves_explicit_account_reference() {
     let temp = tempfile::tempdir().unwrap();

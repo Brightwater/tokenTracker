@@ -157,12 +157,10 @@ pub fn scan(
     Ok(())
 }
 
-/// Drops empty provider strings so missing providers stay consistently `None`.
 fn non_empty(value: String) -> Option<String> {
     if value.is_empty() { None } else { Some(value) }
 }
 
-/// Scans configured client directories once to find each session's latest file modification time and transcript path.
 fn collect_session_files(
     settings: &ScannerSettings,
     wanted: &HashSet<&str>,
@@ -182,7 +180,6 @@ fn collect_session_files(
     found
 }
 
-/// Recursively collects whole-second file mtimes and transcript paths matching session file stems or directories.
 fn walk_session_files(
     dir: &Path,
     wanted: &HashSet<&str>,
@@ -242,7 +239,6 @@ fn walk_session_files(
     }
 }
 
-/// Stores the latest observed whole-second mtime for `session_id`.
 fn record_session_mtime(
     found: &mut HashMap<String, SessionFileMeta>,
     session_id: &str,
@@ -257,7 +253,6 @@ fn record_session_mtime(
         });
 }
 
-/// Records the transcript file path for `session_id` if not already set.
 fn record_transcript_path(
     found: &mut HashMap<String, SessionFileMeta>,
     session_id: &str,

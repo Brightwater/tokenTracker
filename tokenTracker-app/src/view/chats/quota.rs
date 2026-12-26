@@ -25,7 +25,6 @@ enum WindowKind {
     Weekly,
 }
 
-/// Classifies a quota window label into the 5-hour or weekly bucket, ignoring unknown horizons.
 fn classify_window(window: &str) -> Option<WindowKind> {
     let lower = window.to_ascii_lowercase();
     if lower.contains("5h") || lower.contains("hour") {
@@ -52,7 +51,6 @@ fn primary_quota_groups(estimates: &[QuotaEstimate]) -> HashSet<(&ChatId, &str, 
     primaries
 }
 
-/// Returns `true` when an estimate row should contribute to per-chat totals without double-counting sub-limits.
 fn include_estimate<'a>(
     est: &'a QuotaEstimate,
     primaries: &HashSet<(&'a ChatId, &'a str, &'a str, WindowKind)>,
@@ -70,7 +68,6 @@ fn include_estimate<'a>(
     Some((chat, kind))
 }
 
-/// Aggregates cumulative 30-day 5h and weekly quota burn totals for every attributed chat.
 pub(in crate::view) fn summarize_chat_quota(
     estimates: &[QuotaEstimate],
 ) -> HashMap<&ChatId, ChatQuotaTotals> {
@@ -95,7 +92,6 @@ pub(in crate::view) fn summarize_chat_quota(
     totals
 }
 
-/// Formats a percentage value compactly for list badges (e.g. `12%`, `3%`, `0.5%`).
 fn format_compact_percent(value: f64) -> String {
     if value >= 10.0 {
         format!("{value:.0}%")
@@ -106,7 +102,6 @@ fn format_compact_percent(value: f64) -> String {
     }
 }
 
-/// Formats cumulative 30-day chat quota burn as `x%/y%` (`5hr/week`), using `—` for an absent window.
 pub(in crate::view) fn format_quota_badge(totals: &ChatQuotaTotals) -> String {
     match (totals.five_h, totals.weekly) {
         (Some(five_h), Some(weekly)) => format!(
@@ -121,7 +116,6 @@ pub(in crate::view) fn format_quota_badge(totals: &ChatQuotaTotals) -> String {
 }
 
 impl State {
-    /// Builds and renders the selected chat's quota burn over time chart inside the detail pane.
     pub(super) fn render_chat_quota_chart(
         &self,
         window: &AppWindow,
@@ -276,7 +270,6 @@ impl State {
     }
 }
 
-/// Resets the detail-pane quota chart properties when no quota history is available for the selected chat.
 fn clear_chat_quota_chart(window: &AppWindow, subtitle: &str) {
     window.set_chat_detail_quota_primary_label("".into());
     window.set_chat_detail_quota_secondary_label("".into());
@@ -291,7 +284,6 @@ mod tests {
     use super::{ChatQuotaTotals, format_quota_badge, summarize_chat_quota};
     use token_tracker_protocol::dashboard::{ChatId, QuotaEstimate};
 
-    /// Creates a minimal `QuotaEstimate` fixture for testing per-chat aggregation.
     fn estimate(chat: Option<&ChatId>, limit: &str, window: &str, points: f64) -> QuotaEstimate {
         QuotaEstimate {
             provider: "Antigravity".into(),
@@ -304,7 +296,6 @@ mod tests {
         }
     }
 
-    /// Verifies cumulative 30-day aggregation, sub-limit deduplication, and `x%5h/y%week` badge formatting.
     #[test]
     fn summarizes_per_chat_quota_and_formats_badge() {
         let chat_a = ChatId {

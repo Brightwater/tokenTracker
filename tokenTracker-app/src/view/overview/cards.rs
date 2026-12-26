@@ -17,7 +17,6 @@ use token_tracker_protocol::{
 const RECENT_SUB_WINDOW_HOURS: i64 = 24;
 
 impl State {
-    /// Populates the Current Activity card with the live chat if active, or the selected period's chat count when idle.
     pub(super) fn render_current_activity_card(
         &self,
         window: &AppWindow,
@@ -94,7 +93,6 @@ impl State {
         window.set_ov_activity_chat_index(-1);
     }
 
-    /// Picks the most recently active subscription and populates the Top Subscription overview card.
     pub(super) fn render_top_subscription_card(&self, window: &AppWindow, now: DateTime<Utc>) {
         let mut distinct_subs: HashSet<(&str, &str)> = HashSet::new();
         let mut latest_sub_time: HashMap<(&str, &str), i64> = HashMap::new();
@@ -229,7 +227,6 @@ impl State {
         }
     }
 
-    /// Counts distinct chats active within the selected Overview time range.
     fn count_active_chats(&self, now: DateTime<Utc>) -> usize {
         let cutoff_ms = match self.range {
             TimeRange::Day => (now - Duration::hours(24)).timestamp_millis(),
@@ -247,7 +244,6 @@ impl State {
     }
 }
 
-/// Populates the Total Tokens KPI card with token split text and its 7-day sparkline.
 pub(super) fn render_tokens_card(
     window: &AppWindow,
     period_tokens: Tokens,
@@ -259,7 +255,6 @@ pub(super) fn render_tokens_card(
     window.set_ov_token_sparkline(list(build_token_sparkline(today, daily_map)));
 }
 
-/// Populates the Cache Efficiency KPI card for the active period.
 pub(super) fn render_cache_card(window: &AppWindow, period_tokens: Tokens) {
     window.set_ov_cache_rate(cache_rate_text(period_tokens).into());
     window.set_ov_cache_subtitle(
@@ -272,7 +267,6 @@ pub(super) fn render_cache_card(window: &AppWindow, period_tokens: Tokens) {
     );
 }
 
-/// Builds the top 5 most recently active chat rows for the Overview quick-jump card.
 pub(super) fn build_recent_chats(
     grouped_chats: &[ChatSummary<'_>],
     estimates: &[QuotaEstimate],
@@ -310,7 +304,6 @@ pub(super) fn build_recent_chats(
     (ids, rows)
 }
 
-/// Builds a 7-day mini sparkline for total tokens.
 fn build_token_sparkline(
     today: NaiveDate,
     daily_map: &BTreeMap<NaiveDate, BucketTotals>,
@@ -339,7 +332,6 @@ fn build_token_sparkline(
         .collect()
 }
 
-/// Builds a 30-day GitHub-style intensity strip shaded 0..=4 by relative daily token volume.
 pub(super) fn build_heatmap(
     today: NaiveDate,
     daily_map: &BTreeMap<NaiveDate, BucketTotals>,

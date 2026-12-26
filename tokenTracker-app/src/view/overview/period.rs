@@ -14,7 +14,6 @@ pub(super) struct PeriodSummary {
 }
 
 impl State {
-    /// Combines completed daily rows with live today activity into a per-date bucket map.
     pub(super) fn build_daily_map(&self, today: NaiveDate) -> BTreeMap<NaiveDate, BucketTotals> {
         let mut by_day: BTreeMap<NaiveDate, BucketTotals> = BTreeMap::new();
         for row in &self.data.days {
@@ -38,7 +37,6 @@ impl State {
         by_day
     }
 
-    /// Computes Overview totals, trend series, and model shares for the active `TimeRange`.
     pub(super) fn compute_period_summary(
         &self,
         now: DateTime<Utc>,
@@ -53,7 +51,6 @@ impl State {
         }
     }
 
-    /// Computes 24-hour overview metrics and hourly buckets from `Dashboard.activity`.
     fn compute_day_overview(&self, now: DateTime<Utc>) -> PeriodSummary {
         let (start_hour, mut hourly) = init_24h_buckets(now);
 
@@ -81,7 +78,6 @@ impl State {
         }
     }
 
-    /// Computes multi-day (7D or 30D) overview metrics, daily buckets, and model shares.
     fn compute_days_overview(
         &self,
         today: NaiveDate,
@@ -152,7 +148,6 @@ impl State {
         }
     }
 
-    /// Computes all-time KPI totals from `Dashboard.chats` and plots up to 1 year of daily or weekly history.
     fn compute_all_time_overview(
         &self,
         today: NaiveDate,

@@ -35,7 +35,6 @@ pub struct CollectorLock {
     _file: File,
 }
 
-/// Returns the lockfile path used to ensure at most one continuous collector runs per user.
 pub fn lock_path() -> Result<PathBuf> {
     dirs::config_dir()
         .map(|dir| dir.join("token-tracker").join("collector.lock"))
@@ -64,7 +63,6 @@ pub(crate) fn try_acquire_lock_at(path: &Path) -> Result<Option<CollectorLock>> 
     }
 }
 
-/// Returns `true` when another process currently holds the continuous collector lock.
 pub fn is_collector_running() -> bool {
     let Ok(path) = lock_path() else {
         return false;
@@ -72,12 +70,10 @@ pub fn is_collector_running() -> bool {
     matches!(try_acquire_lock_at(&path), Ok(None))
 }
 
-/// Identifies the machine without creating a file and polls until a sync can begin.
 pub fn run(continuous: bool) -> Result<()> {
     run_until(continuous, Arc::new(AtomicBool::new(false)))
 }
 
-/// Runs the collector loop until `stop` becomes `true` (or once when `continuous` is `false`).
 pub fn run_until(continuous: bool, stop: Arc<AtomicBool>) -> Result<()> {
     let _lock = if continuous {
         let path = lock_path()?;
@@ -145,7 +141,6 @@ pub fn run_until(continuous: bool, stop: Arc<AtomicBool>) -> Result<()> {
     Ok(())
 }
 
-/// Sleeps up to `duration` while checking `stop` every half second for responsive shutdown.
 fn sleep_interruptible(duration: Duration, stop: &AtomicBool) {
     let deadline = Instant::now() + duration;
     while !stop.load(Ordering::Relaxed) {
@@ -157,7 +152,6 @@ fn sleep_interruptible(duration: Duration, stop: &AtomicBool) {
     }
 }
 
-/// Waits for a watcher wake event up to `duration`, returning early if `stop` is signaled.
 fn wait_for_event(events: &mpsc::Receiver<()>, duration: Duration, stop: &AtomicBool) -> bool {
     let deadline = Instant::now() + duration;
     while !stop.load(Ordering::Relaxed) {
@@ -174,7 +168,6 @@ fn wait_for_event(events: &mpsc::Receiver<()>, duration: Duration, stop: &Atomic
     false
 }
 
-/// Builds the collector's base API endpoint from the currently configured aggregator URL.
 fn collector_endpoint(id: &str) -> Result<String> {
     let mut url = config::load_aggregator_url()?.url;
     url.path_segments_mut()
@@ -184,7 +177,6 @@ fn collector_endpoint(id: &str) -> Result<String> {
     Ok(url.into())
 }
 
-/// Checks whether the configured aggregator URL changed since this connection started.
 fn endpoint_changed(id: &str, current: &str) -> bool {
     match collector_endpoint(id) {
         Ok(next) if next != current => {
@@ -303,7 +295,6 @@ fn connected(
     Ok(())
 }
 
-/// Pushes ephemeral live chat statuses in-process whenever active transcripts change.
 fn push_live_activity(
     client: &Client,
     endpoint: &str,
@@ -353,7 +344,6 @@ fn sample_quota(
     Ok(sequence)
 }
 
-/// Fetches the aggregator's committed chat totals and completed days.
 fn poll(client: &Client, endpoint: &str) -> Result<Resume> {
     Ok(client
         .get(format!("{endpoint}/resume"))

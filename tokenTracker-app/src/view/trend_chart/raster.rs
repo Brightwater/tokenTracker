@@ -8,7 +8,6 @@ use tiny_skia::{
 /// Supersampling factor used to render smooth anti-aliased curves before downsampling 1:1.
 pub(super) const SSAA: u32 = 2;
 
-/// Renders one spline curve, optional gradient fill, outer halo, and markers onto the pixmap.
 pub(super) fn draw_series(
     pixmap: &mut Pixmap,
     pts: &[(f32, f32)],
@@ -108,7 +107,6 @@ fn smooth_monotone_tangents(pts: &[(f32, f32)]) -> Vec<f32> {
     tangents
 }
 
-/// Builds the open cubic Bezier path for the stroked trend line.
 fn build_curve_path(
     pts: &[(f32, f32)],
     tangents: &[f32],
@@ -121,7 +119,6 @@ fn build_curve_path(
     pb.finish()
 }
 
-/// Builds the closed area path extending from the trend curve down to the chart baseline.
 fn build_area_path(
     pts: &[(f32, f32)],
     tangents: &[f32],
@@ -172,7 +169,6 @@ fn append_spline_segments(
     }
 }
 
-/// Fills the area under the curve with a vertical gradient fading to transparent at the baseline.
 fn fill_area(
     pixmap: &mut Pixmap,
     area_path: &Path,
@@ -206,7 +202,6 @@ fn fill_area(
     );
 }
 
-/// Draws data-point markers along the curve, keeping dense series subtle and sparse series crisp.
 fn draw_markers(pixmap: &mut Pixmap, pts: &[(f32, f32)], px: f32, palette: &ChartPalette) {
     let sparse = pts.len() <= 14;
     let outer_r = (if sparse { 4.8 } else { 3.0 }) * px;

@@ -1,7 +1,6 @@
 use chrono::{DateTime, Local, TimeZone, Utc};
 use token_tracker_protocol::{RESET_JITTER_MS, Tokens, dashboard::ChatId};
 
-/// Formats token counts compactly (`1.4M`, `320k`, `840`).
 pub(super) fn compact(value: i64) -> String {
     let abs = value.unsigned_abs() as f64;
     let sign = if value < 0 { "-" } else { "" };
@@ -16,7 +15,6 @@ pub(super) fn compact(value: i64) -> String {
     }
 }
 
-/// Formats an optional USD value, showing an em-dash when unpriced.
 pub(super) fn format_usd(value: Option<f64>) -> String {
     match value {
         Some(v) => format_usd_exact(v),
@@ -24,7 +22,6 @@ pub(super) fn format_usd(value: Option<f64>) -> String {
     }
 }
 
-/// Formats a non-optional USD value cleanly.
 pub(super) fn format_usd_exact(v: f64) -> String {
     if v >= 100.0 {
         format!("${v:.0}")
@@ -37,7 +34,6 @@ pub(super) fn format_usd_exact(v: f64) -> String {
     }
 }
 
-/// Formats a token bundle into `In / Out / Cached` summary text.
 pub(super) fn token_split_text(tokens: Tokens) -> String {
     let cached = tokens.cache_read + tokens.cache_write;
     let output = tokens.output + tokens.reasoning;
@@ -49,7 +45,6 @@ pub(super) fn token_split_text(tokens: Tokens) -> String {
     )
 }
 
-/// Computes cache hit percentage (`cache_read / (input + cache_read)`) formatted for display.
 pub(super) fn cache_rate_text(tokens: Tokens) -> String {
     let denom = tokens.input + tokens.cache_read;
     if denom <= 0 {
@@ -58,7 +53,6 @@ pub(super) fn cache_rate_text(tokens: Tokens) -> String {
     format!("{:.1}%", 100.0 * tokens.cache_read as f64 / denom as f64)
 }
 
-/// Adds two `Tokens` structs component-wise.
 pub(super) fn add_tokens(a: Tokens, b: Tokens) -> Tokens {
     Tokens {
         input: a.input + b.input,
@@ -69,7 +63,6 @@ pub(super) fn add_tokens(a: Tokens, b: Tokens) -> Tokens {
     }
 }
 
-/// Formats a UTC millisecond timestamp as a short relative age (`Just now`, `4m ago`, `2d ago`).
 pub(super) fn relative_time(timestamp_ms: i64, now: DateTime<Utc>) -> String {
     if timestamp_ms <= 0 {
         return String::new();
@@ -91,7 +84,6 @@ pub(super) fn relative_time(timestamp_ms: i64, now: DateTime<Utc>) -> String {
     }
 }
 
-/// Formats a quota window reset timestamp as a readable countdown (`Resets in 2d 14h`).
 pub(super) fn format_reset(reset_ms: Option<i64>, now: DateTime<Utc>) -> String {
     let Some(reset_ms) = reset_ms else {
         return "Reset time unavailable".into();
@@ -119,7 +111,6 @@ pub(super) fn format_reset(reset_ms: Option<i64>, now: DateTime<Utc>) -> String 
     }
 }
 
-/// Labels a chat with its human-readable title when available, falling back to its session ID.
 pub(super) fn chat_name<'a>(chat: &'a ChatId, title: Option<&'a str>) -> &'a str {
     title
         .map(str::trim)
@@ -133,7 +124,6 @@ mod tests {
     use super::format_reset;
     use chrono::{TimeZone, Utc};
 
-    /// Verifies `format_reset` distinguishes imminent resets from stale resets >60s in the past.
     #[test]
     fn format_reset_distinguishes_recent_and_stale_resets() {
         let now = Utc.timestamp_millis_opt(1_800_000_000_000).unwrap();

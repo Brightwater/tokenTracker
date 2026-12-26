@@ -15,7 +15,6 @@ struct ClaudeMessage {
     content: Option<serde_json::Value>,
 }
 
-/// Extracts live activity from the tail of a Claude Code session JSONL file.
 pub fn detect(path: &Path) -> Option<String> {
     let lines = read_tail_lines(path)?;
     for line in lines.iter().rev() {

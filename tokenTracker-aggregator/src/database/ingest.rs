@@ -21,7 +21,6 @@ pub enum AppendError {
 }
 
 impl From<sqlx::Error> for AppendError {
-    /// Wraps a SQLx error as a database failure during batch append.
     fn from(error: sqlx::Error) -> Self {
         Self::Database(error)
     }
@@ -39,7 +38,6 @@ pub async fn checkpoint(pool: &SqlitePool, collector_id: &str) -> Result<Checkpo
     })
 }
 
-/// Reads one consistent snapshot of a collector's sequence, latest chat totals, and completed days.
 pub async fn resume(pool: &SqlitePool, collector_id: &str) -> Result<Resume, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let mut result = Resume {
@@ -123,7 +121,6 @@ pub async fn append(
     })
 }
 
-/// Writes one event into its corresponding table inside the active batch transaction.
 async fn store_event(
     db: &mut SqliteConnection,
     collector_id: &str,
@@ -193,7 +190,6 @@ async fn store_event(
     Ok(())
 }
 
-/// Stores each reported quota window under the provider account when known.
 async fn store_quota(
     db: &mut SqliteConnection,
     collector_id: &str,
@@ -237,7 +233,6 @@ async fn store_quota(
     Ok(())
 }
 
-/// Resolves an optional external account reference into its internal account ID.
 async fn resolve_account(
     db: &mut SqliteConnection,
     account: Option<&AccountRef>,
@@ -250,7 +245,6 @@ async fn resolve_account(
     }
 }
 
-/// Inserts or looks up a provider account and returns its internal ID.
 async fn upsert_account(
     db: &mut SqliteConnection,
     provider: &str,

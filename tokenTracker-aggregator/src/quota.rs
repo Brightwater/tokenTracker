@@ -92,7 +92,6 @@ pub fn account_label(
     }
 }
 
-/// Runs both per-chat quota attribution and per-window subscription value extrapolation in one pass.
 pub fn analyze(
     quota_rows: &[QuotaHistoryRow],
     collector_accounts: &[CollectorAccountRow],
@@ -113,7 +112,6 @@ pub fn analyze(
     }
 }
 
-/// Attributes quota increases over the last 30 days to active chats and rolls shares into UTC hours.
 pub fn estimate_quota(
     quota_rows: &[QuotaHistoryRow],
     collector_accounts: &[CollectorAccountRow],
@@ -126,7 +124,6 @@ pub fn estimate_quota(
     estimate_from_increases(&increases, chat_deltas, &inferred_accounts)
 }
 
-/// Extrapolates full-window and monthly API-equivalent dollar values for each observed quota window.
 pub fn extrapolate_subscription_values(
     quota_rows: &[QuotaHistoryRow],
     collector_accounts: &[CollectorAccountRow],
@@ -139,7 +136,6 @@ pub fn extrapolate_subscription_values(
     extrapolate_from_increases(&increases, chat_deltas, &inferred_accounts)
 }
 
-/// Attributes pre-validated quota increases to active chats and rolls shares into UTC hours.
 fn estimate_from_increases(
     increases: &[QuotaIncrease],
     chat_deltas: &[ChatDeltaRow],
@@ -184,7 +180,6 @@ fn estimate_from_increases(
         .collect()
 }
 
-/// Pairs validated quota increases with Tokscale API cost deltas to extrapolate 100% window value.
 fn extrapolate_from_increases(
     increases: &[QuotaIncrease],
     chat_deltas: &[ChatDeltaRow],
@@ -437,7 +432,6 @@ fn detect_increases(samples: Vec<QuotaSamplePoint>, cutoff_ms: i64) -> Vec<Quota
     increases
 }
 
-/// Collects all chat activity candidates matching `increase` within `(start_ms, end_ms]`.
 fn collect_candidates(
     increase: &QuotaIncrease,
     chat_deltas: &[ChatDeltaRow],
@@ -527,7 +521,6 @@ fn attribute_increase(
         .collect()
 }
 
-/// Sums the API-equivalent cost of all eligible chats during `increase`, or `None` if incomplete.
 fn matched_interval_cost(
     increase: &QuotaIncrease,
     chat_deltas: &[ChatDeltaRow],
@@ -545,7 +538,6 @@ fn matched_interval_cost(
     (total.is_finite() && total > 0.0).then_some(total)
 }
 
-/// Returns true when a quota window represents a 7-day weekly limit.
 fn is_weekly_window(window_name: &str, window_minutes: Option<i64>) -> bool {
     if window_minutes == Some(WEEK_MINUTES) {
         return true;
@@ -554,7 +546,6 @@ fn is_weekly_window(window_name: &str, window_minutes: Option<i64>) -> bool {
     lower.contains("week") || lower.contains("7d") || lower.contains("7-day")
 }
 
-/// Computes the Pearson correlation `r` between interval quota points and API cost when well-defined.
 fn pearson_correlation(pairs: &[(f64, f64)]) -> Option<f64> {
     if pairs.len() < MIN_CONFIDENT_SAMPLES {
         return None;
@@ -604,7 +595,6 @@ fn cost_per_point_cv(pairs: &[(f64, f64)]) -> Option<f64> {
     cv.is_finite().then_some(cv)
 }
 
-/// Produces a UI-facing warning when sample size, quota coverage, or correlation is too low.
 fn confidence_warning(
     pairs: &[(f64, f64)],
     observed_points: f64,
@@ -678,7 +668,6 @@ fn resolve_delta_account(
     Some(inferred)
 }
 
-/// Checks whether a chat's client harness and model pool can consume quota from `increase`.
 fn chat_matches_quota(increase: &QuotaIncrease, delta: &ChatDeltaRow) -> bool {
     if increase.provider_lower == ANTIGRAVITY_PROVIDER {
         if !is_antigravity_client(&delta.client) {
@@ -709,7 +698,6 @@ fn quota_scope(provider: &str, provider_account_id: Option<&str>) -> String {
 mod tests {
     use super::*;
 
-    /// Verifies that another client using Anthropic models does not contaminate a Claude subscription quota.
     #[test]
     fn client_matching_prevents_cross_provider_contamination() {
         assert!(client_matches_provider("codex", "codex"));
@@ -719,7 +707,6 @@ mod tests {
         assert!(!client_matches_provider("cursor", "openai"));
     }
 
-    /// Verifies that explicit chat account IDs disambiguate multiple accounts on the same collector.
     #[test]
     fn explicit_account_id_separates_multi_account_collector() {
         let now = 1_700_000_000_000_i64;
@@ -833,7 +820,6 @@ mod tests {
         assert!((points_for("Account 2", Some("personal-chat")) - 4.0).abs() < 1e-9);
     }
 
-    /// Verifies 5h and weekly full-window extrapolation, weekly-to-monthly projection, and clean confidence.
     #[test]
     fn extrapolates_5h_weekly_and_monthly_subscription_values() {
         let now = 1_700_000_000_000_i64;
@@ -919,7 +905,6 @@ mod tests {
         assert!(weekly.warning.is_none());
     }
 
-    /// Verifies that low sample counts and low correlation both still extrapolate and emit warnings.
     #[test]
     fn emits_warnings_for_low_samples_and_low_correlation() {
         let now = 1_700_000_000_000_i64;
@@ -1087,7 +1072,6 @@ mod tests {
         );
     }
 
-    /// Ensures a stale `0%` reading with no reset timestamp cannot span an offline gap into today's window.
     #[test]
     fn ignores_stale_zero_reading_across_offline_gap() {
         let now = 1_800_000_000_000_i64;
@@ -1143,7 +1127,6 @@ mod tests {
         assert!(analysis.subscription_values.is_empty());
     }
 
-    /// Verifies that chat cost incurred during flat quota polls is captured when the quota tick arrives later.
     #[test]
     fn captures_chat_cost_across_flat_quota_polls() {
         let now = 1_800_000_000_000_i64;

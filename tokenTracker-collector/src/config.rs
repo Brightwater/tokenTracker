@@ -19,7 +19,6 @@ pub enum Source {
 }
 
 impl Source {
-    /// Returns a human-readable label for display in `tokenTracker-collector config`.
     pub fn label(self) -> &'static str {
         match self {
             Self::Environment => ENV_VAR,
@@ -36,7 +35,6 @@ pub struct ResolvedUrl {
     pub config_path: Option<PathBuf>,
 }
 
-/// Locates the shared aggregator URL file in the user's platform configuration directory.
 pub fn config_path() -> Result<PathBuf> {
     dirs::config_dir()
         .map(|dir| dir.join("token-tracker").join("server-url"))
@@ -73,7 +71,6 @@ pub fn load_aggregator_url() -> Result<ResolvedUrl> {
     })
 }
 
-/// Parses either a full URL or a bare `host:port` string into a validated HTTP(S) URL.
 pub fn parse_address(value: &str) -> Result<Url> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
@@ -87,7 +84,6 @@ pub fn parse_address(value: &str) -> Result<Url> {
     validate_url(&with_scheme)
 }
 
-/// Combines a host/IP (including bare IPv6) and port into a validated HTTP(S) URL.
 pub fn parse_host_port(host: &str, port: &str) -> Result<Url> {
     let host = host.trim();
     if host.is_empty() {
@@ -112,14 +108,12 @@ pub fn parse_host_port(host: &str, port: &str) -> Result<Url> {
     Ok(url)
 }
 
-/// Saves the validated aggregator URL to the user's config file atomically.
 pub fn save_aggregator_url(url: &Url) -> Result<PathBuf> {
     let path = config_path()?;
     write_url_file(&path, url)?;
     Ok(path)
 }
 
-/// Runs the `tokenTracker-collector config` subcommand to display or update the aggregator address.
 pub fn run_command(args: &[String]) -> Result<()> {
     match args {
         [] => {
@@ -146,7 +140,6 @@ pub fn run_command(args: &[String]) -> Result<()> {
     }
 }
 
-/// Persists `url` and prints confirmation, noting if an environment override is currently active.
 fn persist_and_print(url: &Url) -> Result<()> {
     let path = save_aggregator_url(url)?;
     println!("Saved aggregator URL: {url}");
@@ -159,7 +152,6 @@ fn persist_and_print(url: &Url) -> Result<()> {
     Ok(())
 }
 
-/// Reads and validates a saved URL file, returning `None` when the file does not exist yet.
 fn read_url_file(path: &Path) -> Result<Option<Url>> {
     match fs::read_to_string(path) {
         Ok(content) => Ok(Some(parse_address(&content)?)),
@@ -168,12 +160,10 @@ fn read_url_file(path: &Path) -> Result<Option<Url>> {
     }
 }
 
-/// Atomically writes `url` to `path`, creating parent directories when needed.
 fn write_url_file(path: &Path, url: &Url) -> Result<()> {
     fs_util::write_atomic_bytes(path, format!("{url}\n").as_bytes())
 }
 
-/// Accepts HTTP(S) URLs with a host and no embedded credentials, query string, or fragment.
 fn validate_url(raw: &str) -> Result<Url> {
     let url = Url::parse(raw).map_err(|_| format!("invalid aggregator URL: {raw}"))?;
     if !matches!(url.scheme(), "http" | "https")
@@ -192,7 +182,6 @@ fn validate_url(raw: &str) -> Result<Url> {
 mod tests {
     use super::{parse_address, parse_host_port, read_url_file, write_url_file};
 
-    /// Verifies IPv4, IPv6, hostname, and invalid port handling for `host` + `port` inputs.
     #[test]
     fn parses_host_and_port_variants() {
         assert_eq!(
@@ -213,7 +202,6 @@ mod tests {
         assert!(parse_host_port("192.168.1.50", "not-a-port").is_err());
     }
 
-    /// Verifies bare `host:port` and full URL parsing while rejecting credentials or queries.
     #[test]
     fn parses_single_address_and_rejects_unsafe_urls() {
         assert_eq!(
@@ -230,7 +218,6 @@ mod tests {
         assert!(parse_address("http://10.0.0.5:8787?foo=bar").is_err());
     }
 
-    /// Verifies atomic save and reload round-trip on disk.
     #[test]
     fn saves_and_reloads_url_file() {
         let dir = tempfile::tempdir().unwrap();

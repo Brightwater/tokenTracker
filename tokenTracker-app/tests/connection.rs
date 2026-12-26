@@ -1,6 +1,5 @@
 use token_tracker_app::connection;
 
-/// Checks editable LAN, TLS and IPv6 endpoints and rejects invalid ports or credentials.
 #[test]
 fn addresses_round_trip_through_the_editor() {
     for (host, port, want) in [
@@ -22,7 +21,6 @@ fn addresses_round_trip_through_the_editor() {
     assert!(connection::from_fields("example.test", "0").is_err());
 }
 
-/// Exercises the saved URL on an isolated config directory in a fresh process.
 #[cfg(target_os = "linux")]
 #[test]
 fn preference_survives_restart() {

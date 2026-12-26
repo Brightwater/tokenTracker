@@ -16,7 +16,6 @@ const MAX_TITLE_CHARS: usize = 72;
 const HEAD_READ_BYTES: usize = 32 * 1024;
 const TAIL_READ_BYTES: u64 = 32 * 1024;
 
-/// Collects human-readable titles for wanted sessions across Antigravity, Codex, and Claude Code.
 pub fn collect_session_titles(
     settings: &ScannerSettings,
     wanted: &HashMap<&str, &str>,
@@ -92,7 +91,6 @@ pub fn collect_session_titles(
     titles
 }
 
-/// Derives Antigravity `annotations/` directories sibling to discovered `conversations` or `brain` roots.
 fn antigravity_annotation_dirs(
     sources: Option<&watcher::Sources>,
     home: Option<&Path>,
@@ -121,7 +119,6 @@ fn antigravity_annotation_dirs(
     dirs
 }
 
-/// Dispatches transcript title extraction to the provider-specific parser for `client`.
 fn extract_for_client(client: &str, path: &Path) -> Option<String> {
     if client.starts_with("antigravity") {
         let transcript = if path.is_dir() {
@@ -139,7 +136,6 @@ fn extract_for_client(client: &str, path: &Path) -> Option<String> {
     }
 }
 
-/// Cleans a raw title or first-prompt string into a single concise display line.
 pub(super) fn normalize_title(raw: &str) -> Option<String> {
     let first_line = raw.lines().map(str::trim).find(|line| !line.is_empty())?;
     let collapsed: String = first_line.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -155,7 +151,6 @@ pub(super) fn normalize_title(raw: &str) -> Option<String> {
     }
 }
 
-/// Reads up to the first 32 KiB of a JSONL file as UTF-8 lines.
 pub(super) fn read_head_lines(path: &Path) -> Option<Vec<String>> {
     let mut file = File::open(path).ok()?;
     let mut buf = vec![0u8; HEAD_READ_BYTES];
@@ -165,7 +160,6 @@ pub(super) fn read_head_lines(path: &Path) -> Option<Vec<String>> {
     Some(text.lines().map(str::to_owned).collect())
 }
 
-/// Reads up to the last 32 KiB of a JSONL file as UTF-8 lines, skipping any partial leading line.
 pub(super) fn read_tail_lines(path: &Path) -> Option<Vec<String>> {
     fs_util::read_tail_lines(path, TAIL_READ_BYTES)
 }
@@ -175,7 +169,6 @@ mod tests {
     use super::*;
     use std::fs;
 
-    /// Verifies Antigravity `.pbtxt` annotation parsing (including escapes) and transcript fallback.
     #[test]
     fn extracts_antigravity_transcript_title() {
         assert_eq!(
@@ -202,7 +195,6 @@ mod tests {
         );
     }
 
-    /// Verifies Codex prefers `session_index.jsonl` renames and falls back to the first rollout prompt.
     #[test]
     fn extracts_codex_index_and_rollout_titles() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -238,7 +230,6 @@ mod tests {
         );
     }
 
-    /// Verifies Claude Code prefers tail `custom-title`, then `summary`, then first non-command user prompt.
     #[test]
     fn extracts_claude_custom_summary_and_prompt_titles() {
         let dir = tempfile::tempdir().expect("tempdir");

@@ -29,7 +29,6 @@ pub enum TimeRange {
 }
 
 impl TimeRange {
-    /// Maps a Slint tab index to its time range, defaulting to 7D.
     pub fn from_index(index: i32) -> Self {
         match index {
             0 => Self::Day,
@@ -39,7 +38,6 @@ impl TimeRange {
         }
     }
 
-    /// Converts the time range back to its Slint tab index.
     pub fn to_index(self) -> i32 {
         match self {
             Self::Day => 0,
@@ -49,7 +47,6 @@ impl TimeRange {
         }
     }
 
-    /// Returns a concise uppercase label for KPI cards and subtitles.
     pub fn label(self) -> &'static str {
         match self {
             Self::Day => "24H",
@@ -69,7 +66,6 @@ pub enum ChatSort {
 }
 
 impl ChatSort {
-    /// Maps a Slint pill index to its chat sort order, defaulting to Most Recent.
     pub fn from_index(index: i32) -> Self {
         match index {
             1 => Self::Tokens,
@@ -78,7 +74,6 @@ impl ChatSort {
         }
     }
 
-    /// Converts the chat sort order back to its Slint pill index.
     pub fn to_index(self) -> i32 {
         match self {
             Self::Recent => 0,
@@ -128,7 +123,6 @@ pub struct State {
 }
 
 impl State {
-    /// Creates an empty initial state using the caller's saved default overview range.
     pub fn new(default_range: TimeRange) -> Self {
         Self {
             data: Dashboard::default(),
@@ -228,7 +222,6 @@ impl State {
         true
     }
 
-    /// Recomputes sidebar badges and the currently visible page so hidden pages avoid rebuilding Slint models.
     pub fn render(&mut self, window: &AppWindow) {
         let now = Utc::now();
         window.set_time_range(self.range.to_index());
@@ -243,7 +236,6 @@ impl State {
         }
     }
 
-    /// Updates lightweight sidebar counts and collector online summary without rebuilding page lists.
     fn render_sidebar_summary(&self, window: &AppWindow) {
         let mut subs: std::collections::BTreeSet<(&str, &str)> = std::collections::BTreeSet::new();
         for q in &self.data.quota {
@@ -289,7 +281,6 @@ impl State {
     }
 }
 
-/// Updates a logical chart size if both dimensions are positive and changed.
 fn update_chart_size(target: &mut (u32, u32), width: i32, height: i32) -> bool {
     if width <= 0 || height <= 0 {
         return false;
@@ -302,7 +293,6 @@ fn update_chart_size(target: &mut (u32, u32), width: i32, height: i32) -> bool {
     true
 }
 
-/// Wraps a Rust vector into a Slint `ModelRc` for list bindings.
 pub(super) fn list<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
     ModelRc::from(Rc::new(VecModel::from(items)))
 }
@@ -311,7 +301,6 @@ pub(super) fn list<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
 mod tests {
     use super::update_chart_size;
 
-    /// Verifies `update_chart_size` rejects non-positive and unchanged dimensions.
     #[test]
     fn update_chart_size_rejects_nonpositive_and_unchanged_dimensions() {
         let mut size = (560, 196);

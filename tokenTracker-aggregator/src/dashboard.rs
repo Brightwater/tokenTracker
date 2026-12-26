@@ -25,7 +25,6 @@ use crate::{
 /// Maximum age since a collector's last heartbeat or event before it is marked offline.
 const COLLECTOR_ONLINE_WINDOW_MS: i64 = 180_000;
 
-/// Returns a consistent snapshot of usage for the native dashboard.
 pub async fn get(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -97,7 +96,6 @@ fn fnv1a64(input: &str) -> u64 {
     hash
 }
 
-/// Extracts the integer revision from an `If-None-Match` header only when the state tag still matches.
 fn parse_etag_revision(headers: &HeaderMap, expected_state_tag: &str) -> Option<i64> {
     let raw = headers
         .get(header::IF_NONE_MATCH)?
@@ -112,7 +110,6 @@ fn parse_etag_revision(headers: &HeaderMap, expected_state_tag: &str) -> Option<
     rev.parse().ok()
 }
 
-/// Formats raw snapshot rows into the public dashboard payload, applying centralized API pricing and live activity.
 fn build_dashboard(
     mut data: SnapshotData,
     seen: &HashMap<String, i64>,
@@ -198,7 +195,6 @@ fn build_dashboard(
     }
 }
 
-/// Merges persisted collector summaries with live in-memory heartbeats to compute online status.
 fn merge_collector_statuses(
     persisted: Vec<CollectorStatusRow>,
     seen: &HashMap<String, i64>,
@@ -362,7 +358,6 @@ fn summarize_quota_history(
     points
 }
 
-/// Converts one database quota sample into a labeled dashboard point.
 fn format_quota_point(sample: QuotaSample) -> QuotaPoint {
     let account = quota::account_label(
         &sample.provider,

@@ -52,7 +52,6 @@ pub fn from_fields(host: &str, port: &str) -> Result<Url, String> {
     Ok(url)
 }
 
-/// Splits the active URL back into the editable address and port.
 pub fn fields(url: &Url) -> (String, String) {
     let port = url.port_or_known_default().unwrap_or(8787).to_string();
     let mut host = url.clone();

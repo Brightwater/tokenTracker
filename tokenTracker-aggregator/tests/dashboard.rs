@@ -6,7 +6,6 @@ use axum::{
 use token_tracker_aggregator::{dashboard, database, routes::AppState};
 use token_tracker_protocol::dashboard::Dashboard;
 
-/// Checks that concurrent chats split a measured increase by interval cost and missing prices leave it unassigned.
 #[tokio::test]
 async fn apportions_overlapping_quota_by_cost_growth() {
     let temp = tempfile::tempdir().unwrap();
@@ -42,7 +41,6 @@ async fn apportions_overlapping_quota_by_cost_growth() {
     }
 }
 
-/// Verifies latest-model totals, baseline exclusion, collector isolation, and conditional polling.
 #[tokio::test]
 async fn overview_counts_latest_totals_and_only_observed_growth() {
     let temp = tempfile::tempdir().unwrap();
@@ -89,7 +87,6 @@ async fn overview_counts_latest_totals_and_only_observed_growth() {
     );
 }
 
-/// Checks that idle gaps beyond 10 minutes and minor reset-time jitter still attribute quota increases.
 #[tokio::test]
 async fn attributes_increase_after_idle_gap_and_reset_jitter() {
     let temp = tempfile::tempdir().unwrap();
@@ -129,7 +126,6 @@ async fn attributes_increase_after_idle_gap_and_reset_jitter() {
     assert!((points - 5.0).abs() < 1e-9);
 }
 
-/// Checks Antigravity model-group attribution, fresh-window starts, and isolation from other clients.
 #[tokio::test]
 async fn maps_antigravity_models_to_separate_quota_groups() {
     let temp = tempfile::tempdir().unwrap();
@@ -227,7 +223,6 @@ async fn maps_antigravity_models_to_separate_quota_groups() {
     assert!((sum_points("Anthropic", "Account 3", Some("claude-code")) - 5.0).abs() < 1e-9);
 }
 
-/// Verifies that centralized `model_prices` power `GET /v1/prices`, chat USD totals, and subscription values when collectors omit cost.
 #[tokio::test]
 async fn centralized_model_prices_drive_dashboard_costs_and_subscription_values() {
     use token_tracker_aggregator::pricing;
@@ -302,7 +297,6 @@ async fn centralized_model_prices_drive_dashboard_costs_and_subscription_values(
     assert!((value.monthly_usd.unwrap() - (300.0 * 30.0 / 7.0)).abs() < 1e-9);
 }
 
-/// Verifies that a brand-new 1-message chat created after a collector's initial backfill appears in activity immediately.
 #[tokio::test]
 async fn new_single_message_chat_after_backfill_appears_in_activity() {
     let dir = tempfile::tempdir().unwrap();
@@ -339,7 +333,6 @@ async fn new_single_message_chat_after_backfill_appears_in_activity() {
     assert_eq!(data.activity[0].tokens.input, 10_436);
 }
 
-/// Verifies chat recency timestamps, centralized daily USD pricing, and live collector online status.
 #[tokio::test]
 async fn dashboard_reports_chat_recency_daily_usd_and_collector_statuses() {
     use axum::extract::Path;
@@ -445,7 +438,6 @@ async fn dashboard_reports_chat_recency_daily_usd_and_collector_statuses() {
     assert_eq!(offline.chats, 1);
 }
 
-/// Checks that ephemeral live activity updates merge into dashboard chats and bust ETags without writing to SQLite.
 #[tokio::test]
 async fn in_memory_live_activity_merges_and_busts_etag() {
     let temp = tempfile::tempdir().unwrap();
@@ -515,7 +507,6 @@ async fn in_memory_live_activity_merges_and_busts_etag() {
     assert_eq!(row_count, 1);
 }
 
-/// Verifies that chats ingested after an offline gap bucket into their `source_at_ms` hour and do not pollute today's activity or quota attribution.
 #[tokio::test]
 async fn offline_catchup_uses_source_mtime_instead_of_today() {
     let dir = tempfile::tempdir().unwrap();
@@ -599,7 +590,6 @@ async fn offline_catchup_uses_source_mtime_instead_of_today() {
     assert!(offline_points.abs() < 1e-9);
 }
 
-/// Verifies ETag hashing handles quotes/non-ASCII statuses safely and busts 304 on model price updates.
 #[tokio::test]
 async fn etag_hashes_special_chars_and_busts_on_price_refresh() {
     use token_tracker_protocol::dashboard::ModelPrice;
@@ -669,7 +659,6 @@ async fn etag_hashes_special_chars_and_busts_on_price_refresh() {
     assert_eq!(third.status(), StatusCode::OK);
 }
 
-/// Verifies live activity keys separate clients and reject timestamps skewed >60s into the future.
 #[tokio::test]
 async fn live_activity_separates_clients_and_rejects_forward_clock_skew() {
     let dir = tempfile::tempdir().unwrap();
@@ -718,7 +707,6 @@ async fn live_activity_separates_clients_and_rejects_forward_clock_skew() {
     assert!(!snap.contains_key(&("desktop".into(), "antigravity-cli".into(), "future".into())));
 }
 
-/// Verifies SQLite foreign-key enforcement and the v8 `chat_usage_partition` index.
 #[tokio::test]
 async fn enforces_foreign_keys_and_creates_v8_partition_index() {
     let dir = tempfile::tempdir().unwrap();

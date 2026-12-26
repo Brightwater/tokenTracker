@@ -21,7 +21,6 @@ use token_tracker_collector::setup;
 
 slint::include_modules!();
 
-/// Opens the native dashboard or dispatches bundled collector CLI subcommands when invoked with args.
 fn main() -> Result<(), slint::PlatformError> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if handle_cli_subcommand(&args) {
@@ -204,7 +203,6 @@ fn main() -> Result<(), slint::PlatformError> {
     window.run()
 }
 
-/// Dispatches headless collector or preview subcommands when `tokenTracker-app` is invoked with CLI args.
 fn handle_cli_subcommand(args: &[String]) -> bool {
     let result: Option<Result<(), Box<dyn std::error::Error>>> = match args {
         [flag, dir] if flag == "--render-previews" => {
@@ -234,7 +232,6 @@ fn handle_cli_subcommand(args: &[String]) -> bool {
     false
 }
 
-/// Connects bundled collector/aggregator toggles, OS service setup, and `agy` statusline callbacks.
 fn wire_local_collector(
     window: &AppWindow,
     prefs: &Arc<Mutex<preferences::UiPreferences>>,
@@ -449,7 +446,6 @@ fn wire_local_collector(
     });
 }
 
-/// Reads the current local collector and local aggregator toggle flags from shared UI preferences.
 fn read_local_prefs(prefs: &Arc<Mutex<preferences::UiPreferences>>) -> (bool, bool) {
     prefs
         .lock()
@@ -457,7 +453,6 @@ fn read_local_prefs(prefs: &Arc<Mutex<preferences::UiPreferences>>) -> (bool, bo
         .unwrap_or((false, false))
 }
 
-/// Displays a background service install/uninstall result or error on the Settings card.
 fn apply_service_report(
     window: &AppWindow,
     outcome: Result<setup::ServiceActionReport, Box<dyn std::error::Error>>,
@@ -478,7 +473,6 @@ fn apply_service_report(
     }
 }
 
-/// Applies loaded theme mode, UI scale, and default time range to the Slint window.
 fn apply_preferences(window: &AppWindow, prefs: &preferences::UiPreferences) {
     let theme = window.global::<Theme>();
     theme.set_mode(prefs.theme_mode);
@@ -487,7 +481,6 @@ fn apply_preferences(window: &AppWindow, prefs: &preferences::UiPreferences) {
     window.set_time_range(prefs.default_range);
 }
 
-/// Connects theme, UI scaling, and default range callbacks to atomic disk persistence.
 fn wire_preferences(
     window: &AppWindow,
     prefs: &Arc<Mutex<preferences::UiPreferences>>,

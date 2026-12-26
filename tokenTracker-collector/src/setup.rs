@@ -15,7 +15,6 @@ pub enum ServiceTarget {
 }
 
 impl ServiceTarget {
-    /// Returns the systemd user unit filename on Linux.
     pub fn systemd_unit(self) -> &'static str {
         match self {
             Self::Collector => "token-tracker-collector.service",
@@ -23,7 +22,6 @@ impl ServiceTarget {
         }
     }
 
-    /// Returns the Windows Task Scheduler task name.
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub fn windows_task(self) -> &'static str {
         match self {
@@ -32,7 +30,6 @@ impl ServiceTarget {
         }
     }
 
-    /// Returns the CLI subcommand passed to the executable by the service.
     pub fn subcommand(self) -> &'static str {
         match self {
             Self::Collector => "run",
@@ -40,7 +37,6 @@ impl ServiceTarget {
         }
     }
 
-    /// Returns the human-readable description for unit files and status summaries.
     pub fn description(self) -> &'static str {
         match self {
             Self::Collector => "Token Tracker Local Collector",
@@ -62,7 +58,6 @@ pub enum ServiceState {
 }
 
 impl ServiceState {
-    /// Returns a short UI/CLI status label for this service state.
     pub fn label(&self) -> &'static str {
         match self {
             Self::NotInstalled => "Not installed",
@@ -72,7 +67,6 @@ impl ServiceState {
         }
     }
 
-    /// Returns `true` when the OS service definition is installed.
     pub fn is_installed(&self) -> bool {
         matches!(self, Self::InstalledStopped | Self::Running)
     }
@@ -105,7 +99,6 @@ pub struct ServiceActionReport {
     pub note: Option<String>,
 }
 
-/// Inspects the current executable, OS service state, collector lock, and `agy` statusline hook.
 pub fn inspect_status() -> SetupStatus {
     let exe_path = resolve_current_exe();
     let service_state = inspect_service_state();
@@ -129,7 +122,6 @@ pub fn inspect_status() -> SetupStatus {
     }
 }
 
-/// Returns the best stable path to the currently running executable.
 pub fn resolve_current_exe() -> PathBuf {
     #[cfg(target_os = "linux")]
     if let Ok(path) = fs::read_link("/proc/self/exe") {
@@ -142,7 +134,6 @@ pub fn resolve_current_exe() -> PathBuf {
     env::current_exe().unwrap_or_else(|_| PathBuf::from("tokenTracker-collector"))
 }
 
-/// Formats a shell-safe command string for `<exe> <subcommand>`, quoting paths with spaces.
 pub fn format_command(exe: &Path, subcommand: &str) -> String {
     let raw = exe.to_string_lossy();
     if raw.contains(' ') || raw.contains('\t') {
@@ -152,7 +143,6 @@ pub fn format_command(exe: &Path, subcommand: &str) -> String {
     }
 }
 
-/// Returns a plain-English explanation of every file and command `install_service_for` will touch.
 pub fn describe_service_install_for(target: ServiceTarget, exe: &Path) -> String {
     #[cfg(target_os = "linux")]
     {
@@ -180,12 +170,10 @@ pub fn describe_service_install_for(target: ServiceTarget, exe: &Path) -> String
     }
 }
 
-/// Returns a plain-English explanation of every file and command `install_service` will touch for the collector.
 pub fn describe_service_install(exe: &Path) -> String {
     describe_service_install_for(ServiceTarget::Collector, exe)
 }
 
-/// Returns a plain-English explanation of the exact `agy` `settings.json` edit.
 pub fn describe_agy_statusline(exe: &Path, settings_path: Option<&Path>) -> String {
     let path_display = settings_path
         .map(|p| p.display().to_string())
@@ -196,7 +184,6 @@ pub fn describe_agy_statusline(exe: &Path, settings_path: Option<&Path>) -> Stri
     )
 }
 
-/// Locates `~/.gemini/antigravity-cli/settings.json` for Antigravity CLI configuration.
 pub fn agy_settings_path() -> Option<PathBuf> {
     dirs::home_dir().map(|home| {
         home.join(".gemini")
@@ -205,7 +192,6 @@ pub fn agy_settings_path() -> Option<PathBuf> {
     })
 }
 
-/// Inspects an Antigravity CLI `settings.json` file for an existing `statusLine` command.
 pub fn inspect_agy_statusline_at(path: &Path) -> AgyStatuslineState {
     let Ok(content) = fs::read_to_string(path) else {
         return AgyStatuslineState::NotConfigured;
@@ -233,7 +219,6 @@ pub fn inspect_agy_statusline_at(path: &Path) -> AgyStatuslineState {
     }
 }
 
-/// Writes the Token Tracker `statusLine` entry into `~/.gemini/antigravity-cli/settings.json`.
 pub fn configure_agy_statusline(exe: &Path, overwrite_existing: bool) -> Result<PathBuf> {
     let path = agy_settings_path().ok_or("user home directory is unavailable")?;
     configure_agy_statusline_at(&path, exe, overwrite_existing)?;
@@ -271,13 +256,11 @@ pub fn configure_agy_statusline_at(
     Ok(())
 }
 
-/// Removes the Token Tracker `statusLine` entry from `~/.gemini/antigravity-cli/settings.json`.
 pub fn remove_agy_statusline() -> Result<bool> {
     let path = agy_settings_path().ok_or("user home directory is unavailable")?;
     remove_agy_statusline_at(&path)
 }
 
-/// Atomically removes the `statusLine` key from the given `settings.json` when present.
 pub fn remove_agy_statusline_at(path: &Path) -> Result<bool> {
     if !path.exists() {
         return Ok(false);
@@ -307,7 +290,6 @@ fn read_json_object(path: &Path) -> Result<Map<String, Value>> {
     }
 }
 
-/// Builds the systemd user unit file content for Linux background service installation.
 pub fn render_systemd_unit_for(target: ServiceTarget, exe: &Path) -> String {
     let exec = format_command(exe, target.subcommand());
     let desc = target.description();
@@ -327,23 +309,19 @@ pub fn render_systemd_unit_for(target: ServiceTarget, exe: &Path) -> String {
     )
 }
 
-/// Builds the collector systemd user unit file content for Linux background service installation.
 pub fn render_systemd_unit(exe: &Path) -> String {
     render_systemd_unit_for(ServiceTarget::Collector, exe)
 }
 
-/// Locates the user's systemd unit file path on Linux for `target`.
 #[cfg(target_os = "linux")]
 fn linux_unit_path(target: ServiceTarget) -> Option<PathBuf> {
     dirs::config_dir().map(|dir| dir.join("systemd").join("user").join(target.systemd_unit()))
 }
 
-/// Inspects whether the OS background collector service is installed and running.
 pub fn inspect_service_state() -> ServiceState {
     inspect_service_state_for(ServiceTarget::Collector)
 }
 
-/// Inspects whether the OS background service for `target` is installed and running.
 pub fn inspect_service_state_for(target: ServiceTarget) -> ServiceState {
     #[cfg(target_os = "linux")]
     {
@@ -396,12 +374,10 @@ pub fn inspect_service_state_for(target: ServiceTarget) -> ServiceState {
     }
 }
 
-/// Installs and starts the OS user-level background collector service for `exe`.
 pub fn install_service(exe: &Path) -> Result<ServiceActionReport> {
     install_service_for(ServiceTarget::Collector, exe)
 }
 
-/// Installs and starts the OS user-level background service for `target` running `exe`.
 pub fn install_service_for(target: ServiceTarget, exe: &Path) -> Result<ServiceActionReport> {
     #[cfg(target_os = "linux")]
     {
@@ -476,12 +452,10 @@ pub fn install_service_for(target: ServiceTarget, exe: &Path) -> Result<ServiceA
     }
 }
 
-/// Stops and removes the OS user-level background collector service.
 pub fn uninstall_service() -> Result<ServiceActionReport> {
     uninstall_service_for(ServiceTarget::Collector)
 }
 
-/// Stops and removes the OS user-level background service for `target`.
 pub fn uninstall_service_for(target: ServiceTarget) -> Result<ServiceActionReport> {
     #[cfg(target_os = "linux")]
     {
@@ -538,7 +512,6 @@ pub fn uninstall_service_for(target: ServiceTarget) -> Result<ServiceActionRepor
     }
 }
 
-/// Checks whether a named lockfile under `<config_dir>/token-tracker/` is currently locked by another process.
 #[cfg(target_os = "windows")]
 fn is_named_lock_held(filename: &str) -> bool {
     let Some(path) = dirs::config_dir().map(|dir| dir.join("token-tracker").join(filename)) else {
@@ -550,14 +523,12 @@ fn is_named_lock_held(filename: &str) -> bool {
     matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock))
 }
 
-/// Reads the recorded PID from a lockfile under `<config_dir>/token-tracker/` if present.
 #[cfg(target_os = "windows")]
 fn read_lock_pid(filename: &str) -> Option<u32> {
     let path = dirs::config_dir()?.join("token-tracker").join(filename);
     fs::read_to_string(path).ok()?.trim().parse::<u32>().ok()
 }
 
-/// Runs an external command and returns its stderr when it exits with a non-zero status.
 #[cfg(target_os = "linux")]
 fn run_checked(program: &str, args: &[&str]) -> Result<()> {
     let output = Command::new(program).args(args).output()?;
@@ -568,7 +539,6 @@ fn run_checked(program: &str, args: &[&str]) -> Result<()> {
     Err(format!("{program} {} failed: {}", args.join(" "), stderr.trim()).into())
 }
 
-/// Runs the interactive `tokenTracker-collector setup` CLI wizard with explicit system-change prompts.
 pub fn run_cli_setup() -> Result<()> {
     println!("Token Tracker Collector Setup");
     println!("-----------------------------");
@@ -652,7 +622,6 @@ pub fn run_cli_setup() -> Result<()> {
     Ok(())
 }
 
-/// Prints a prompt and reads one trimmed line from stdin.
 fn prompt_line(prompt: &str) -> Result<String> {
     print!("{prompt}");
     io::stdout().flush()?;
@@ -661,7 +630,6 @@ fn prompt_line(prompt: &str) -> Result<String> {
     Ok(line.trim().to_owned())
 }
 
-/// Prints a yes/no prompt (defaulting to no) and returns `true` for `y` or `yes`.
 fn prompt_yes_no(prompt: &str) -> Result<bool> {
     let answer = prompt_line(prompt)?;
     Ok(matches!(answer.to_ascii_lowercase().as_str(), "y" | "yes"))
@@ -672,7 +640,6 @@ mod tests {
     use super::*;
     use crate::service::try_acquire_lock_at;
 
-    /// Verifies shell command quoting for paths with and without spaces.
     #[test]
     fn formats_command_with_space_quoting() {
         assert_eq!(
@@ -688,7 +655,6 @@ mod tests {
         );
     }
 
-    /// Verifies systemd unit rendering points `ExecStart` at the target binary's subcommand.
     #[test]
     fn renders_systemd_unit_with_exec_start() {
         let unit = render_systemd_unit(Path::new("/home/user/.local/bin/tokenTracker-collector"));
@@ -703,7 +669,6 @@ mod tests {
         assert!(agg_unit.contains("Description=Token Tracker Local Aggregator"));
     }
 
-    /// Verifies `agy` settings.json merge, overwrite protection, and clean removal.
     #[test]
     fn configures_and_removes_agy_statusline_preserving_other_keys() {
         let dir = tempfile::tempdir().unwrap();
@@ -742,7 +707,6 @@ mod tests {
         assert_eq!(parsed["model"], "gemini-2.5-pro");
     }
 
-    /// Verifies the collector lockfile prevents two concurrent acquisitions and releases on drop.
     #[test]
     fn collector_lock_prevents_duplicate_instances() {
         let dir = tempfile::tempdir().unwrap();

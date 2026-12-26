@@ -18,7 +18,6 @@ pub const ACTIVE_TAIL_WINDOW_MS: i64 = ACTIVE_CHAT_WINDOW_MS;
 /// Maximum bytes read from the end of a JSONL transcript when detecting live activity.
 const MAX_TAIL_BYTES: u64 = 32 * 1024;
 
-/// Scans configured client roots for transcripts modified within the live window and extracts their status.
 pub fn scan_active_sessions(client_roots: &[(String, PathBuf)], now_ms: i64) -> Vec<LiveActivity> {
     let cutoff_ms = now_ms - ACTIVE_TAIL_WINDOW_MS;
     let mut best_by_session: HashMap<(String, String), (i64, PathBuf)> = HashMap::new();
@@ -49,7 +48,6 @@ pub fn scan_active_sessions(client_roots: &[(String, PathBuf)], now_ms: i64) -> 
     activities
 }
 
-/// Recursively finds JSON/JSONL transcript files modified at or after `cutoff_ms`.
 fn walk_recent_transcripts(
     client: &str,
     dir: &Path,
@@ -93,7 +91,6 @@ fn walk_recent_transcripts(
     }
 }
 
-/// Infers a session identifier from a transcript file path using each CLI's directory layout.
 fn session_id_from_path(client: &str, path: &Path) -> Option<String> {
     let lower = client.to_ascii_lowercase();
     if lower.contains("antigravity") {
@@ -123,7 +120,6 @@ fn session_id_from_path(client: &str, path: &Path) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Returns true for compact JSON/JSONL transcript files eligible for live activity tailing.
 fn is_transcript_file(client: &str, path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
@@ -143,7 +139,6 @@ fn is_transcript_file(client: &str, path: &Path) -> bool {
     matches!(ext, Some("jsonl" | "json"))
 }
 
-/// Detects a concise, privacy-safe live activity label from the tail of one active session transcript.
 pub fn detect(client: &str, path: &Path) -> Option<String> {
     let lower = client.to_ascii_lowercase();
     if lower.contains("antigravity") {
@@ -161,12 +156,10 @@ pub fn detect(client: &str, path: &Path) -> Option<String> {
     }
 }
 
-/// Reads at most the final `MAX_TAIL_BYTES` of `path` and drops any partial leading line.
 pub(super) fn read_tail_lines(path: &Path) -> Option<Vec<String>> {
     fs_util::read_tail_lines(path, MAX_TAIL_BYTES)
 }
 
-/// Maps a raw CLI tool name and optional target path into one of the standard activity labels.
 pub(super) fn classify_tool(raw_name: &str, target_path: Option<&str>) -> String {
     let tool = normalize_tool_name(raw_name);
     let lower = tool.to_ascii_lowercase();
@@ -192,7 +185,6 @@ pub(super) fn classify_tool(raw_name: &str, target_path: Option<&str>) -> String
     format!("Running {tool}")
 }
 
-/// Extracts a clean file basename from a raw or quoted path argument.
 pub(super) fn short_filename(raw: &str) -> Option<String> {
     let trimmed = raw.trim().trim_matches('"').trim_matches('\'');
     if trimmed.is_empty() {
@@ -210,7 +202,6 @@ pub(super) fn short_filename(raw: &str) -> Option<String> {
     }
 }
 
-/// Extracts a file path argument from a JSON object using common CLI parameter names.
 pub(super) fn extract_path_arg(value: &serde_json::Value) -> Option<&str> {
     const KEYS: &[&str] = &[
         "file_path",
@@ -245,7 +236,6 @@ fn normalize_tool_name(raw: &str) -> String {
     }
 }
 
-/// Returns true for tools that pause and ask the user for input or confirmation.
 fn is_waiting_tool(lower: &str) -> bool {
     matches!(
         lower,
@@ -253,7 +243,6 @@ fn is_waiting_tool(lower: &str) -> bool {
     )
 }
 
-/// Returns true for tools that create, modify, or patch files.
 fn is_edit_tool(lower: &str) -> bool {
     matches!(
         lower,
@@ -271,12 +260,10 @@ fn is_edit_tool(lower: &str) -> bool {
     )
 }
 
-/// Returns true for tools that read files directly.
 fn is_read_tool(lower: &str) -> bool {
     matches!(lower, "read" | "read_file" | "view_file" | "cat")
 }
 
-/// Returns true for shell and command execution tools.
 fn is_shell_tool(lower: &str) -> bool {
     matches!(
         lower,

@@ -16,7 +16,6 @@ pub struct UiPreferences {
 }
 
 impl Default for UiPreferences {
-    /// Returns the default dark greyish-green theme, 100% scale, 7D overview range, and bundled services off.
     fn default() -> Self {
         Self {
             theme_mode: 1,
@@ -28,7 +27,6 @@ impl Default for UiPreferences {
     }
 }
 
-/// Loads saved UI preferences, returning defaults when the file does not exist yet.
 pub fn load() -> UiPreferences {
     let Ok(file_path) = crate::config_file_path("ui-settings") else {
         return UiPreferences::default();
@@ -93,7 +91,6 @@ pub fn parse(content: &str) -> UiPreferences {
     prefs
 }
 
-/// Serializes UI preferences into a compact human-readable key=value format.
 pub fn format(prefs: &UiPreferences) -> String {
     let theme = match prefs.theme_mode {
         0 => "light",

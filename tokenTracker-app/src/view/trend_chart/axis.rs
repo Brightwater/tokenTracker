@@ -37,7 +37,6 @@ pub fn nice_percent_ceiling(raw_max: f64) -> f64 {
         .unwrap_or_else(|| nice_ceiling(raw_max, false))
 }
 
-/// Formats the four percentage Y-axis tick labels from top (`max`) to bottom (`0%`).
 pub fn percent_y_ticks(y_max: f64) -> [String; 4] {
     let steps = [y_max, y_max * (2.0 / 3.0), y_max / 3.0, 0.0];
     steps.map(|val| {
@@ -51,13 +50,11 @@ pub fn percent_y_ticks(y_max: f64) -> [String; 4] {
     })
 }
 
-/// Formats the four Y-axis tick labels from top (`max`) to bottom (`0`).
 pub fn y_axis_ticks(y_max: f64, is_usd: bool) -> [String; 4] {
     let steps = [y_max, y_max * (2.0 / 3.0), y_max / 3.0, 0.0];
     steps.map(|val| format_tick(val, y_max, is_usd))
 }
 
-/// Converts a point index and value into normalized `[0.0, 1.0]` canvas coordinates.
 pub fn point_coords(index: usize, count: usize, value: f64, y_max: f64) -> (f32, f32) {
     let x = if count <= 1 {
         0.5
@@ -73,7 +70,6 @@ pub fn point_coords(index: usize, count: usize, value: f64, y_max: f64) -> (f32,
     (x, y)
 }
 
-/// Formats a single Y-axis tick label cleanly for USD or compact token counts.
 fn format_tick(value: f64, y_max: f64, is_usd: bool) -> String {
     if value <= 1e-9 {
         return if is_usd { "$0".into() } else { "0".into() };
@@ -91,7 +87,6 @@ fn format_tick(value: f64, y_max: f64, is_usd: bool) -> String {
     }
 }
 
-/// Formats a token Y-axis tick without redundant trailing decimals (e.g. `90M`, `1.5M`, `500k`).
 fn format_token_tick(value: f64) -> String {
     let (scaled, suffix) = if value >= 1_000_000_000.0 {
         (value / 1_000_000_000.0, "B")

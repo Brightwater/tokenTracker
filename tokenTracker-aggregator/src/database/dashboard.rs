@@ -115,7 +115,6 @@ pub struct ChatDeltaRow {
     pub cost_delta: Option<f64>,
 }
 
-/// Loads one consistent dashboard snapshot unless the database revision matches `cached_revision`.
 pub async fn load_snapshot(
     pool: &SqlitePool,
     cached_revision: Option<i64>,
@@ -138,7 +137,6 @@ pub async fn load_snapshot(
     Ok(Snapshot::Data(Box::new(data)))
 }
 
-/// Runs all dashboard snapshot queries inside the caller's read transaction.
 async fn query_snapshot(
     db: &mut SqliteConnection,
     revision: i64,
@@ -282,7 +280,6 @@ async fn query_snapshot(
     })
 }
 
-/// Identifies a conversation within its collector and agent client.
 fn chat_id(row: &SqliteRow) -> ChatId {
     ChatId {
         collector: row.get("collector_id"),
@@ -291,7 +288,6 @@ fn chat_id(row: &SqliteRow) -> ChatId {
     }
 }
 
-/// Reads Tokscale's five additive token categories from a SQLite row.
 fn token_counts(row: &SqliteRow) -> Tokens {
     Tokens {
         input: row.get("input_tokens"),

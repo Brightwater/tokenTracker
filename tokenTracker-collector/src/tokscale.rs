@@ -35,7 +35,6 @@ pub(crate) fn load_scanner_settings() -> Result<ScannerSettings> {
     Ok(settings.scanner)
 }
 
-/// Builds offline report options for a specific grouping strategy and preloaded scanner settings.
 pub(crate) fn report_options(
     group_by: GroupBy,
     scanner_settings: ScannerSettings,
@@ -48,7 +47,6 @@ pub(crate) fn report_options(
     }
 }
 
-/// Formats the token categories shared by chat and daily JSON reports.
 fn token_counts(tokens: &TokenBreakdown) -> Value {
     json!({
         "input": tokens.input,
@@ -59,7 +57,6 @@ fn token_counts(tokens: &TokenBreakdown) -> Value {
     })
 }
 
-/// Formats one chat/model row and includes the native session ID when available.
 fn chat_row(row: &tokscale_core::ModelUsage) -> Value {
     let mut entry = json!({
         "client": row.client,
@@ -81,7 +78,6 @@ fn chat_row(row: &tokscale_core::ModelUsage) -> Value {
     entry
 }
 
-/// Returns cumulative usage grouped by client, chat, and model across all detected clients.
 pub fn chats() -> Result<Value> {
     let options = report_options(GroupBy::ClientSession, load_scanner_settings()?);
     let result = current_thread_runtime()?.block_on(tokscale_core::get_model_report_v2(options))?;
@@ -108,7 +104,6 @@ pub fn chats() -> Result<Value> {
     Ok(output)
 }
 
-/// Returns daily usage totals and their per-model breakdown from the local Tokscale history.
 pub fn daily() -> Result<Value> {
     let options = report_options(GroupBy::default(), load_scanner_settings()?);
     let graph = current_thread_runtime()?

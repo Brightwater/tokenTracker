@@ -13,7 +13,6 @@ struct TranscriptEntry {
     content: Option<String>,
 }
 
-/// Loads conversation titles from Antigravity `annotations/<session_id>.pbtxt` files for all wanted session IDs.
 pub fn load_annotation_titles(
     annotation_dirs: &[PathBuf],
     wanted: &HashSet<&str>,
@@ -36,13 +35,11 @@ pub fn load_annotation_titles(
     titles
 }
 
-/// Reads and parses `title:"..."` from one Antigravity `.pbtxt` annotation file.
 pub fn read_annotation_title(path: &Path) -> Option<String> {
     let raw = fs::read_to_string(path).ok()?;
     parse_pbtxt_title(&raw).and_then(|s| normalize_title(&s))
 }
 
-/// Extracts and unescapes the `title:"..."` string field from a protobuf text-format annotation.
 pub(super) fn parse_pbtxt_title(raw: &str) -> Option<String> {
     let bytes = raw.as_bytes();
     let mut i = 0;
@@ -90,7 +87,6 @@ fn parse_pbtxt_quoted(rest: &str) -> Option<String> {
     None
 }
 
-/// Extracts a fallback title from the first `USER_INPUT` entry in an Antigravity `transcript.jsonl` file.
 pub fn extract_from_transcript(path: &Path) -> Option<String> {
     let lines = read_head_lines(path)?;
     for line in lines {
@@ -111,7 +107,6 @@ pub fn extract_from_transcript(path: &Path) -> Option<String> {
     None
 }
 
-/// Extracts the inner text of `<USER_REQUEST>...</USER_REQUEST>` when present.
 fn strip_user_request_tags(raw: &str) -> &str {
     let after_open = raw
         .split_once("<USER_REQUEST>")

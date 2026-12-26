@@ -15,7 +15,6 @@ use std::collections::HashMap;
 use token_tracker_protocol::dashboard::ChatId;
 
 impl State {
-    /// Populates the Chat Token Burn chart, the Chats master list, and the selected detail pane.
     pub(super) fn render_chats(&mut self, window: &AppWindow, now: DateTime<Utc>) {
         let mut summaries = build_chat_summaries(&self.data, now);
         sort_chat_summaries(&mut summaries, self.chat_sort);
@@ -43,7 +42,6 @@ impl State {
     }
 }
 
-/// Orders chat summaries according to the user's selected master-list sort mode.
 fn sort_chat_summaries(summaries: &mut [ChatSummary<'_>], sort: ChatSort) {
     match sort {
         ChatSort::Recent => {
@@ -73,7 +71,6 @@ fn sort_chat_summaries(summaries: &mut [ChatSummary<'_>], sort: ChatSort) {
     }
 }
 
-/// Populates the left-hand conversation list rows with chart color dots, quota burn badges, and live activity tags.
 fn render_chat_list(
     window: &AppWindow,
     summaries: &[ChatSummary<'_>],
@@ -116,7 +113,6 @@ fn render_chat_list(
     window.set_chat_rows(list(rows));
 }
 
-/// Populates the right-hand detail pane for the selected chat, or clears it when no chats exist.
 fn render_chat_detail(
     window: &AppWindow,
     selected: Option<&ChatSummary<'_>>,

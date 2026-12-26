@@ -37,7 +37,6 @@ pub fn load() -> Result<Config, Box<dyn Error>> {
     })
 }
 
-/// Returns a required non-empty setting from the environment.
 fn required_setting(name: &str) -> Result<String, Box<dyn Error>> {
     match env::var(name) {
         Ok(value) if !value.is_empty() => Ok(value),

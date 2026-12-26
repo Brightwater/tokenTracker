@@ -18,7 +18,6 @@ pub(super) struct SubscriptionKey {
 }
 
 impl State {
-    /// Populates the Subscriptions view for all tracked subscriptions and the active selection.
     pub(super) fn render_subscriptions(&mut self, window: &AppWindow, now: DateTime<Utc>) {
         let ordered = self.ordered_subscriptions();
         let tabs: Vec<SubscriptionTab> = ordered
@@ -66,7 +65,6 @@ impl State {
         self.render_subscription_models(window, active);
     }
 
-    /// Collects all tracked subscriptions and ranks them by value estimates and utilization.
     fn ordered_subscriptions(&self) -> Vec<SubscriptionKey> {
         let mut keys: BTreeSet<SubscriptionKey> = BTreeSet::new();
         for q in &self.data.quota {
@@ -113,7 +111,6 @@ impl State {
         ordered
     }
 
-    /// Aggregates matched chats into token KPIs, cache efficiency, and the Models Used list.
     fn render_subscription_models(&self, window: &AppWindow, active: &SubscriptionKey) {
         let mut sub_tokens = Tokens::default();
         let mut models: HashMap<String, BucketTotals> = HashMap::new();
@@ -141,7 +138,6 @@ impl State {
     }
 }
 
-/// Resets all Subscriptions page properties when no quota or subscription data exists yet.
 fn clear_subscriptions_view(window: &AppWindow) {
     window.set_sub_selected_tab(0);
     window.set_sub_title("No subscriptions tracked".into());
@@ -174,7 +170,6 @@ fn clear_subscriptions_view(window: &AppWindow) {
     window.set_sub_models(list(Vec::new()));
 }
 
-/// Populates the estimated monthly value and observed API equivalent KPI cards for one subscription.
 fn render_value_kpis(
     window: &AppWindow,
     values: &[&token_tracker_protocol::dashboard::SubscriptionValue],
@@ -227,7 +222,6 @@ fn render_value_kpis(
     }
 }
 
-/// Builds per-window quota summary cards (e.g. 5h and Weekly) for the active subscription.
 fn render_window_cards(
     window: &AppWindow,
     by_window: &BTreeMap<String, Vec<&QuotaPoint>>,

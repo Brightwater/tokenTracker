@@ -27,7 +27,6 @@ struct GeminiToolCall {
     args: Option<serde_json::Value>,
 }
 
-/// Extracts live activity from the latest message of a Gemini CLI session JSON file.
 pub fn detect(path: &Path) -> Option<String> {
     let len = fs::metadata(path).ok()?.len();
     if len == 0 || len > MAX_GEMINI_JSON_BYTES {
@@ -60,7 +59,6 @@ pub fn detect(path: &Path) -> Option<String> {
     }
 }
 
-/// Returns true when a Gemini message carries non-empty text content.
 fn has_non_empty_content(content: Option<&serde_json::Value>) -> bool {
     match content {
         Some(serde_json::Value::String(s)) => !s.trim().is_empty(),

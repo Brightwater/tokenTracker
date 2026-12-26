@@ -53,7 +53,6 @@ pub fn fetch_all(
     (readings, new_agy_recorded_at_ms)
 }
 
-/// Builds a standalone HTTP client and returns all native quota readings for the `quota` subcommand.
 pub fn fetch_all_standalone() -> Result<Vec<QuotaReading>> {
     let client = Client::builder().timeout(Duration::from_secs(15)).build()?;
     Ok(fetch_all(&client, None, false).0)
@@ -90,7 +89,6 @@ struct CodexWindow {
     reset_at: Option<i64>,
 }
 
-/// Reads local Codex OAuth credentials and fetches ChatGPT/Codex usage windows.
 fn fetch_codex(client: &Client, now_ms: i64) -> Result<Option<QuotaReading>> {
     let Some(path) = codex_auth_path() else {
         return Ok(None);
@@ -123,7 +121,6 @@ fn fetch_codex(client: &Client, now_ms: i64) -> Result<Option<QuotaReading>> {
     Ok(parse_codex_usage(response, account_id, now_ms))
 }
 
-/// Converts a Codex `wham/usage` payload into a normalized `QuotaReading`.
 fn parse_codex_usage(
     response: CodexUsageResponse,
     account_id: Option<String>,
@@ -158,7 +155,6 @@ fn parse_codex_usage(
     })
 }
 
-/// Maps one Codex rolling window into a protocol `Window` with a readable name.
 fn codex_window(raw: CodexWindow, fallback_name: &str) -> Option<Window> {
     let used_percent = raw.used_percent?;
     if !used_percent.is_finite() || !(0.0..=100.0).contains(&used_percent) {
@@ -212,7 +208,6 @@ struct ClaudeWindow {
     resets_at: Option<String>,
 }
 
-/// Reads local Claude Code OAuth credentials and fetches Anthropic rolling usage windows.
 fn fetch_claude(client: &Client, now_ms: i64) -> Result<Vec<QuotaReading>> {
     let Some(path) = claude_credentials_path() else {
         return Ok(Vec::new());
@@ -244,7 +239,6 @@ fn fetch_claude(client: &Client, now_ms: i64) -> Result<Vec<QuotaReading>> {
     Ok(parse_claude_usage(response, now_ms))
 }
 
-/// Converts an Anthropic OAuth usage response into overall and model-specific `QuotaReading`s.
 fn parse_claude_usage(response: ClaudeUsageResponse, now_ms: i64) -> Vec<QuotaReading> {
     let mut readings = Vec::new();
     let mut primary_windows = Vec::new();
@@ -296,7 +290,6 @@ fn parse_claude_usage(response: ClaudeUsageResponse, now_ms: i64) -> Vec<QuotaRe
     readings
 }
 
-/// Maps one Claude Code utilization window into a protocol `Window`.
 fn claude_window(raw: ClaudeWindow, name: &str, minutes: i64) -> Option<Window> {
     let used_percent = raw.utilization?;
     if !used_percent.is_finite() || !(0.0..=100.0).contains(&used_percent) {
@@ -381,7 +374,6 @@ fn fetch_antigravity(
     fetch_antigravity_from_path(&path, now_ms, last_recorded_at_ms, enforce_staleness)
 }
 
-/// Reads and validates one cached Antigravity quota file, returning readings and its `recorded_at_ms` when accepted.
 fn fetch_antigravity_from_path(
     path: &Path,
     now_ms: i64,
@@ -405,7 +397,6 @@ fn fetch_antigravity_from_path(
     Ok((cached.readings, Some(cached.recorded_at_ms)))
 }
 
-/// Converts an Antigravity CLI `/statusline` JSON payload into normalized `QuotaReading`s.
 fn parse_agy_statusline(payload: &AgyStatuslinePayload, now_ms: i64) -> Vec<QuotaReading> {
     let mut by_pool: BTreeMap<Option<String>, Vec<Window>> = BTreeMap::new();
 
@@ -459,7 +450,6 @@ fn parse_agy_statusline(payload: &AgyStatuslinePayload, now_ms: i64) -> Vec<Quot
         .collect()
 }
 
-/// Maps an Antigravity statusline bucket key (e.g. `gemini-weekly`, `claude-5h`) to its pool and window metadata.
 fn classify_agy_bucket(key: &str, email: Option<&str>) -> (Option<String>, String, Option<i64>) {
     let lower = key.to_ascii_lowercase();
     let pool = if lower.contains("gemini") {
@@ -489,7 +479,6 @@ fn classify_agy_bucket(key: &str, email: Option<&str>) -> (Option<String>, Strin
     (pool, window_name, minutes)
 }
 
-/// Formats a compact one-line status bar string for Antigravity CLI's TUI.
 fn format_agy_statusline(payload: &AgyStatuslinePayload, readings: &[QuotaReading]) -> String {
     let mut parts = Vec::new();
     if let Some(model) = payload.model.as_ref().and_then(|m| {
@@ -509,21 +498,18 @@ fn format_agy_statusline(payload: &AgyStatuslinePayload, readings: &[QuotaReadin
     parts.join(" | ")
 }
 
-/// Atomically writes the cached Antigravity quota snapshot to disk.
 fn write_agy_cache(path: &Path, cached: &CachedAgyQuota) -> Result<()> {
     let mut bytes = serde_json::to_vec(cached)?;
     bytes.push(b'\n');
     fs_util::write_atomic_bytes(path, &bytes)
 }
 
-/// Parses an RFC3339 timestamp string into Unix milliseconds.
 fn parse_rfc3339_ms(raw: &str) -> Option<i64> {
     DateTime::parse_from_rfc3339(raw)
         .ok()
         .map(|time| time.timestamp_millis())
 }
 
-/// Reads a local credential file, returning `None` when the file does not exist.
 fn read_optional_file(path: &Path) -> Result<Option<String>> {
     match fs::read_to_string(path) {
         Ok(content) => Ok(Some(content)),
@@ -532,12 +518,10 @@ fn read_optional_file(path: &Path) -> Result<Option<String>> {
     }
 }
 
-/// Locates Codex CLI's `auth.json` under `CODEX_HOME` or `~/.codex`.
 fn codex_auth_path() -> Option<PathBuf> {
     fs_util::codex_home_dir().map(|dir| dir.join("auth.json"))
 }
 
-/// Locates Claude Code's `.credentials.json` under `CLAUDE_CONFIG_DIR` or `~/.claude`.
 fn claude_credentials_path() -> Option<PathBuf> {
     if let Ok(dir) = env::var("CLAUDE_CONFIG_DIR")
         && !dir.trim().is_empty()
@@ -547,7 +531,6 @@ fn claude_credentials_path() -> Option<PathBuf> {
     dirs::home_dir().map(|home| home.join(".claude").join(".credentials.json"))
 }
 
-/// Locates the cached Antigravity statusline quota file in the user's platform config directory.
 fn agy_quota_cache_path() -> Option<PathBuf> {
     dirs::config_dir().map(|dir| dir.join("token-tracker").join("agy-quota.json"))
 }
@@ -560,7 +543,6 @@ mod tests {
     };
     use serde_json::json;
 
-    /// Verifies Codex primary (5h) and secondary (weekly) rolling window decoding.
     #[test]
     fn parses_codex_usage_windows() {
         let raw = json!({
@@ -593,7 +575,6 @@ mod tests {
         assert_eq!(reading.windows[1].used_percent, 6.0);
     }
 
-    /// Verifies Claude Code overall and per-model weekly utilization decoding.
     #[test]
     fn parses_claude_usage_windows() {
         let raw = json!({
@@ -628,7 +609,6 @@ mod tests {
         assert_eq!(readings[1].windows[0].used_percent, 4.0);
     }
 
-    /// Verifies Antigravity statusline JSON parsing, pool grouping, and cache file round-trip.
     #[test]
     fn parses_and_caches_agy_statusline_quota() {
         let now_ms = 1_700_000_000_000_i64;
@@ -708,7 +688,6 @@ mod tests {
         assert_eq!(loaded.readings.len(), 2);
     }
 
-    /// Verifies that `fetch_antigravity_from_path` skips unchanged and >24h stale caches when enforced.
     #[test]
     fn skips_unchanged_and_stale_agy_quota_cache() {
         let dir = tempfile::tempdir().unwrap();

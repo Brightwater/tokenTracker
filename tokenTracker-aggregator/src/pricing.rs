@@ -20,7 +20,6 @@ pub struct PriceCatalog {
 }
 
 impl PriceCatalog {
-    /// Builds a case-insensitive lookup index from database pricing rows.
     pub fn from_rows(rows: Vec<ModelPrice>) -> Self {
         let mut by_lower = HashMap::with_capacity(rows.len());
         for row in rows {
@@ -56,7 +55,6 @@ impl PriceCatalog {
         None
     }
 
-    /// Calculates API-equivalent USD cost for `tokens` using cached per-1M rates.
     pub fn calculate_cost(
         &self,
         model: &str,
@@ -90,7 +88,6 @@ struct LiteLlmEntry {
     cache_creation_input_token_cost: Option<f64>,
 }
 
-/// Returns all cached model API pricing rates for the dashboard.
 pub async fn get(State(pool): State<SqlitePool>) -> Result<Json<Vec<ModelPrice>>, StatusCode> {
     let prices = db_pricing::list_prices(&pool).await.map_err(|err| {
         error!(error = %err, "model price query failed");
@@ -99,7 +96,6 @@ pub async fn get(State(pool): State<SqlitePool>) -> Result<Json<Vec<ModelPrice>>
     Ok(Json(prices))
 }
 
-/// Fetches the latest model pricing catalog and persists valid per-1M rates into SQLite.
 pub async fn refresh_once(pool: &SqlitePool) -> Result<usize, Box<dyn Error + Send + Sync>> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
@@ -107,7 +103,6 @@ pub async fn refresh_once(pool: &SqlitePool) -> Result<usize, Box<dyn Error + Se
     refresh_once_with_client(&client, pool).await
 }
 
-/// Fetches the latest model pricing catalog using a shared HTTP client and upserts rates into SQLite.
 async fn refresh_once_with_client(
     client: &reqwest::Client,
     pool: &SqlitePool,
@@ -212,7 +207,6 @@ fn parse_litellm_catalog(
     Ok(prices)
 }
 
-/// Follows LiteLLM `alias_of` links up to `MAX_ALIAS_DEPTH` hops to find a concrete `ModelPrice`.
 fn resolve_alias_target<'a>(
     initial_target: &'a str,
     by_model: &'a HashMap<String, ModelPrice>,
@@ -228,7 +222,6 @@ fn resolve_alias_target<'a>(
     None
 }
 
-/// Returns LiteLLM provider key prefixes corresponding to a chat's reported `model_provider`.
 fn litellm_provider_aliases(provider_lower: &str) -> &'static [&'static str] {
     match provider_lower {
         "google" => &["gemini", "vertex_ai"],
@@ -238,7 +231,6 @@ fn litellm_provider_aliases(provider_lower: &str) -> &'static [&'static str] {
     }
 }
 
-/// Converts a non-negative per-token USD rate into USD per 1M tokens.
 fn to_per_million(rate: Option<f64>) -> Option<f64> {
     let value = rate?;
     if !value.is_finite() || value < 0.0 {
@@ -252,7 +244,6 @@ mod tests {
     use super::{PriceCatalog, parse_litellm_catalog};
     use token_tracker_protocol::Tokens;
 
-    /// Verifies LiteLLM per-token parsing into per-1M rates and token cost calculation.
     #[test]
     fn parses_litellm_rates_and_calculates_cost() {
         let raw = r#"{
@@ -329,7 +320,6 @@ mod tests {
         assert!((gemini_cost - 2.0).abs() < 1e-9);
     }
 
-    /// Verifies LiteLLM `alias_of` entries inherit their target's rates and safely skip cycles or missing targets.
     #[test]
     fn resolves_litellm_aliases_including_gemini_helium() {
         let raw = r#"{

@@ -4,7 +4,6 @@ use tracing_subscriber::EnvFilter;
 
 const USAGE: &str = "usage: tokenTracker-collector setup | run | sync | config [<host> <port> | <url>] | agy-statusline | chats | daily | quota\n\nnote: tokenTracker-app already includes this collector and setup UI. Use this standalone CLI for headless VMs/servers or CLI-only setups.";
 
-/// Runs the requested collector command and writes JSON output to stdout when applicable.
 fn main() -> Result<()> {
     init_logging();
     let args: Vec<_> = env::args_os().skip(1).collect();

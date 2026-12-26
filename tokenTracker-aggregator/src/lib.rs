@@ -20,7 +20,6 @@ use std::{
 use tokio::net::TcpListener;
 use tracing::info;
 
-/// Returns the current UTC wall-clock timestamp in Unix milliseconds.
 pub(crate) fn current_time_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -28,7 +27,6 @@ pub(crate) fn current_time_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Opens SQLite, binds the HTTP listener, serves until `shutdown` resolves, and closes the pool cleanly.
 pub async fn serve_until(
     listen_address: SocketAddr,
     database_path: &Path,
@@ -50,7 +48,6 @@ pub async fn serve_until(
     Ok(())
 }
 
-/// Runs the aggregator synchronously on a dedicated Tokio runtime until `stop` becomes `true`.
 pub fn run_embedded(
     listen_address: SocketAddr,
     database_path: &Path,

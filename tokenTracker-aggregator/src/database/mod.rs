@@ -70,7 +70,6 @@ pub async fn connect(path: &Path) -> Result<SqlitePool, sqlx::Error> {
     Ok(pool)
 }
 
-/// Runs a lightweight query to verify that the database pool can serve requests.
 pub async fn health_check(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     sqlx::query(database_sql!("health-check.sql"))
         .execute(pool)

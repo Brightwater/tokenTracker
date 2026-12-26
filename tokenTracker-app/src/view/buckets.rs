@@ -20,7 +20,6 @@ pub(super) struct BucketTotals {
 }
 
 impl BucketTotals {
-    /// Accumulates token counts and optional USD cost into this bucket.
     pub(super) fn add(&mut self, tokens: Tokens, usd: Option<f64>) {
         self.tokens = add_tokens(self.tokens, tokens);
         if let Some(cost) = usd {
@@ -51,7 +50,6 @@ pub(super) struct ChatSummary<'a> {
     pub(super) is_live: bool,
 }
 
-/// Groups per-model chat rows by `ChatId` and computes live activity flags, titles, and totals.
 pub(super) fn build_chat_summaries(data: &Dashboard, now: DateTime<Utc>) -> Vec<ChatSummary<'_>> {
     let now_ms = now.timestamp_millis();
     let mut grouped: BTreeMap<&ChatId, Vec<&ChatModel>> = BTreeMap::new();
@@ -118,7 +116,6 @@ pub(super) fn build_chat_summaries(data: &Dashboard, now: DateTime<Utc>) -> Vec<
         .collect()
 }
 
-/// Converts per-model bucket totals into the top `limit` sorted horizontal share rows.
 pub(super) fn build_model_share_rows(
     models: HashMap<String, BucketTotals>,
     limit: usize,
@@ -142,7 +139,6 @@ pub(super) fn build_model_share_rows(
         .collect()
 }
 
-/// Computes `(phys_w, phys_h, dpr)` for rasterizing a chart widget at the window's scale factor.
 pub(super) fn physical_chart_size(window: &AppWindow, logical: (u32, u32)) -> (u32, u32, f32) {
     let dpr = window.window().scale_factor().max(1.0);
     let phys_w = (logical.0 as f32 * dpr).round() as u32;
@@ -150,7 +146,6 @@ pub(super) fn physical_chart_size(window: &AppWindow, logical: (u32, u32)) -> (u
     (phys_w, phys_h, dpr)
 }
 
-/// Initializes 24 consecutive UTC hourly buckets ending at the current hour and returns `(start_hour, map)`.
 pub(super) fn init_24h_buckets(now: DateTime<Utc>) -> (i64, BTreeMap<i64, BucketTotals>) {
     let current_hour = now.timestamp_millis().div_euclid(HOUR_MS) * HOUR_MS;
     let start_hour = current_hour - 23 * HOUR_MS;
@@ -161,7 +156,6 @@ pub(super) fn init_24h_buckets(now: DateTime<Utc>) -> (i64, BTreeMap<i64, Bucket
     (start_hour, hourly)
 }
 
-/// Converts a 24-hour bucket map into labeled `TrendBucket` entries in local time.
 pub(super) fn hourly_buckets_to_series(hourly: BTreeMap<i64, BucketTotals>) -> Vec<TrendBucket> {
     hourly
         .into_iter()
@@ -200,7 +194,6 @@ pub(super) fn time_bucket_spec(range: TimeRange, now: DateTime<Utc>) -> (i64, us
     }
 }
 
-/// Formats sparse X-axis tick labels and full hover timestamps for one time-series chart bucket.
 pub(super) fn format_bucket_labels(
     bucket_ms: i64,
     range: TimeRange,
@@ -226,7 +219,6 @@ pub(super) fn format_bucket_labels(
     (label, full_date)
 }
 
-/// Builds the rasterized line/area chart image, normalized Slint points, and Y-axis tick labels.
 pub(super) fn build_trend_chart(
     series: &[TrendBucket],
     show_usd: bool,

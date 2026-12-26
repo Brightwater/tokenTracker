@@ -20,7 +20,6 @@ struct OpenCodeToolState {
     input: Option<serde_json::Value>,
 }
 
-/// Extracts live activity from an OpenCode JSON message or tool-part file when available.
 pub fn detect(path: &Path) -> Option<String> {
     if path.extension().and_then(|e| e.to_str()) != Some("json") {
         return None;

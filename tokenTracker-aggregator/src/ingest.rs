@@ -27,7 +27,6 @@ fn database_error(error: sqlx::Error) -> ApiError {
     (StatusCode::SERVICE_UNAVAILABLE, "database unavailable")
 }
 
-/// Validates batch sequence bounds and rejects empty day or quota payloads before opening a write transaction.
 fn validate_batch(batch: &Batch) -> Result<(), ApiError> {
     if batch.events.is_empty()
         || batch.events.len() > MAX_BATCH
@@ -54,7 +53,6 @@ fn validate_batch(batch: &Batch) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// Returns zero for a new collector and the durable sequence for a returning collector.
 pub async fn checkpoint(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -66,7 +64,6 @@ pub async fn checkpoint(
     Ok(Json(checkpoint))
 }
 
-/// Returns one consistent database snapshot of the chat totals and completed days used to identify missing events.
 pub async fn resume(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -78,7 +75,6 @@ pub async fn resume(
     Ok(Json(result))
 }
 
-/// Rejects a stale poll and commits consecutive events together with the collector checkpoint.
 pub async fn append(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -98,7 +94,6 @@ pub async fn append(
     Ok(Json(checkpoint))
 }
 
-/// Updates a collector's ephemeral in-memory live chat activities without writing to SQLite.
 pub async fn update_activity(
     State(state): State<AppState>,
     Path(id): Path<String>,
