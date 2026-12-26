@@ -97,6 +97,9 @@ pub async fn get(State(pool): State<SqlitePool>) -> Result<Json<Vec<ModelPrice>>
 }
 
 pub async fn refresh_once(pool: &SqlitePool) -> Result<usize, Box<dyn Error + Send + Sync>> {
+    // Use `ring` over `aws-lc-rs` so Linux Docker and Windows `cargo-xwin` builds do not need CMake/NASM.
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()?;
@@ -128,6 +131,8 @@ async fn refresh_once_with_client(
 /// Spawns a non-blocking background task that refreshes model prices immediately and hourly thereafter.
 pub fn start_background_refresh(pool: SqlitePool) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let client = match reqwest::Client::builder()
             .timeout(Duration::from_secs(30))
             .build()

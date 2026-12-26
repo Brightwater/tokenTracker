@@ -132,6 +132,8 @@ pub fn render_all(out_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn fetch_live_dashboard(base: &str) -> Option<Dashboard> {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(5))
         .build()

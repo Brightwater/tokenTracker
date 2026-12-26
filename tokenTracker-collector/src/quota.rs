@@ -54,6 +54,9 @@ pub fn fetch_all(
 }
 
 pub fn fetch_all_standalone() -> Result<Vec<QuotaReading>> {
+    // Use `ring` over `aws-lc-rs` so Linux Docker and Windows `cargo-xwin` builds do not need CMake/NASM.
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let client = Client::builder().timeout(Duration::from_secs(15)).build()?;
     Ok(fetch_all(&client, None, false).0)
 }

@@ -98,6 +98,8 @@ pub fn run_until(continuous: bool, stop: Arc<AtomicBool>) -> Result<()> {
         return Err("invalid collector ID".into());
     }
 
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let client = Client::builder().timeout(Duration::from_secs(30)).build()?;
     let mut active_endpoint = None;
     let mut last_agy_recorded_at_ms: Option<i64> = None;

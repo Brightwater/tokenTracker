@@ -15,6 +15,9 @@ pub fn poll(
     changes: mpsc::Receiver<(String, u64)>,
     mut on_update: impl FnMut(String, u64, Update) -> bool,
 ) {
+    // Use `ring` over `aws-lc-rs` so Linux Docker and Windows `cargo-xwin` builds do not need CMake/NASM.
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let Ok(client) = Client::builder().timeout(Duration::from_secs(8)).build() else {
         let _ = on_update(
             base,
